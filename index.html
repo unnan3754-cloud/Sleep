@@ -1,0 +1,1330 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#ECEAE3" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="ES-01" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <title>ES-01 — 睡眠計器</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap');
+
+    :root {
+      --desk: #D4D2CA;
+      --body: #ECEAE3;
+      --surface: #F5F4EF;
+      --recess: #E0DED6;
+      --ink: #171817;
+      --muted: #6E6D66;
+      --line: #C7C5BC;
+      --orange: #EA4C1D;
+      --orange-deep: #B33510;
+      --green: #1C7C47;
+      --lcd: #151716;
+    }
+
+    body {
+      font-family: 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--desk);
+      color: var(--ink);
+      -webkit-tap-highlight-color: transparent;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mono {
+      font-family: 'IBM Plex Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .chassis {
+      background-color: var(--body);
+      border-left: 1px solid var(--line);
+      border-right: 1px solid var(--line);
+    }
+
+    .lcd {
+      background-color: var(--lcd);
+      color: #F2F1EC;
+      border-radius: 4px;
+      box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.55);
+    }
+
+    .key {
+      background-color: #E4E2DA;
+      color: var(--ink);
+      border: 1px solid #A4A198;
+      border-radius: 4px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.7), 0 2px 0 #A4A198;
+      transition: transform 60ms ease, box-shadow 60ms ease, background-color 80ms ease;
+    }
+    .key:hover { background-color: #ECEAE2; }
+    .key:active {
+      transform: translateY(2px);
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.16), 0 0 0 #A4A198;
+    }
+
+    .key-dark {
+      background-color: #202221;
+      color: #F5F4EF;
+      border: 1px solid #0E0F0E;
+      border-radius: 4px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 2px 0 #0E0F0E;
+      transition: transform 60ms ease, box-shadow 60ms ease;
+    }
+    .key-dark:active {
+      transform: translateY(2px);
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.4), 0 0 0 #0E0F0E;
+    }
+
+    .key-orange {
+      background-color: var(--orange);
+      color: #FFFFFF;
+      border: 1px solid var(--orange-deep);
+      border-radius: 4px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 2px 0 var(--orange-deep);
+      transition: transform 60ms ease, box-shadow 60ms ease, filter 80ms ease;
+    }
+    .key-orange:hover { filter: brightness(1.04); }
+    .key-orange:active {
+      transform: translateY(2px);
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.3), 0 0 0 var(--orange-deep);
+    }
+
+    .led {
+      width: 7px;
+      height: 7px;
+      border-radius: 9999px;
+      display: inline-block;
+    }
+    .led-green { background-color: #22A05B; }
+    .led-orange { background-color: var(--orange); }
+    .led-off { background-color: #B2B0A7; }
+
+    .hw-track {
+      width: 30px;
+      height: 16px;
+      background: #C9C7BE;
+      border: 1px solid #96948C;
+      border-radius: 2px;
+      position: relative;
+      transition: background-color 120ms ease;
+    }
+    .hw-thumb {
+      width: 12px;
+      height: 12px;
+      background: #202221;
+      border-radius: 1px;
+      position: absolute;
+      top: 1px;
+      left: 1px;
+      transition: transform 120ms ease, background-color 120ms ease;
+    }
+    .hw-on .hw-track { background: #202221; border-color: #0E0F0E; }
+    .hw-on .hw-thumb { transform: translateX(14px); background: var(--orange); }
+
+    .field {
+      background-color: #FAF9F5;
+      color: var(--ink);
+      border: 1px solid #A4A198;
+      border-radius: 3px;
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+    }
+    .field:focus {
+      outline: none;
+      border-color: var(--orange);
+    }
+    input[type="time"].field,
+    input[type="date"].field {
+      -webkit-appearance: none;
+      appearance: none;
+      display: block;
+      height: 42px;
+      line-height: 40px;
+      padding: 0 10px;
+      text-align: center;
+    }
+    input[type="time"].field::-webkit-date-and-time-value,
+    input[type="date"].field::-webkit-date-and-time-value {
+      text-align: center;
+      margin: 0 auto;
+    }
+
+    .nav-active {
+      background-color: #202221;
+      color: #F5F4EF;
+      border-color: #0E0F0E;
+    }
+    .nav-active .nav-led { background-color: var(--orange); }
+
+    .pvt-pad {
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      background: #BDBBB2;
+      border-radius: 1px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 18px;
+      background: var(--orange);
+      border: 1px solid var(--orange-deep);
+      border-radius: 2px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center pb-20">
+
+  <div class="w-full max-w-md min-h-screen chassis flex flex-col">
+
+    <!-- Minimal Bezel Header -->
+    <header class="sticky top-0 z-30 bg-[#ECEAE3] border-b border-[#C7C5BC] px-5 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <span class="mono text-xs font-bold tracking-widest text-[#171817]">ES-01</span>
+        <span class="text-[#B2B0A7]">|</span>
+        <span id="hdr-countdown" class="mono text-xs font-medium text-[#6E6D66]">本番まで 36日</span>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <button id="btn-mask-toggle" type="button" title="数値非表示（不安防止）" class="flex items-center gap-1.5 text-[11px] text-[#6E6D66] hover:text-[#171817]">
+          <span class="mono text-[10px] font-semibold">非表示</span>
+          <span class="hw-track inline-block"><span class="hw-thumb"></span></span>
+        </button>
+        <button id="btn-open-settings" type="button" title="設定" class="key px-2 py-1 mono text-[10px] font-bold">設定</button>
+      </div>
+    </header>
+
+    <!-- Toast -->
+    <div id="toast" class="fixed top-14 left-1/2 -translate-x-1/2 z-50 hidden pointer-events-none">
+      <div class="bg-[#171817] text-[#F5F4EF] text-xs font-medium px-4 py-2 rounded-[3px] border-l-4 border-[#EA4C1D] shadow-lg">
+        <span id="toast-text">記録しました</span>
+      </div>
+    </div>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-5 py-5">
+
+      <!-- ==================== VIEW 1: 今日（3点のみ・1画面完結） ==================== -->
+      <section id="view-today" class="space-y-6">
+
+        <!-- 1. 主計器 -->
+        <div class="lcd p-5 space-y-5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span id="main-led" class="led led-green"></span>
+              <span id="main-status" class="text-sm font-bold tracking-wide text-[#F5F4EF]">良好</span>
+            </div>
+            <span id="main-sub-metric" class="mono text-xs text-[#9EA39F]">最適 7.0h</span>
+          </div>
+
+          <div class="space-y-1">
+            <p class="text-[11px] text-[#8E9490]">今夜の就寝目標</p>
+            <div class="flex items-baseline justify-between">
+              <p id="main-bedtime" class="mono text-5xl font-bold tracking-tight text-white">23:30</p>
+              <p class="mono text-xs text-[#8E9490]">起床 <span id="main-waketime" class="text-[#E2E4DF] font-semibold">06:30</span></p>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-[#2A2E2C] flex items-center justify-between text-xs">
+            <span class="text-[#8E9490]">集中・ミス危険度</span>
+            <span id="main-pvt-label" class="mono font-bold text-[#4ADE80]">基準内 (294ms)</span>
+          </div>
+        </div>
+
+        <!-- 2. 今日やることは1つだけ -->
+        <div class="space-y-2">
+          <p class="mono text-[10px] font-bold tracking-widest text-[#6E6D66] uppercase">TODAY'S FOCUS</p>
+          <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-4 space-y-1.5">
+            <p id="focus-title" class="text-base font-bold text-[#171817] leading-snug">14:00以降のカフェインを止める</p>
+            <p id="focus-reason" class="text-xs text-[#6E6D66] leading-relaxed">前夜の記録と翌朝PVTの相関上、最も反応速度を落としている要因です。</p>
+          </div>
+        </div>
+
+        <!-- 3. 今押すボタン -->
+        <div class="space-y-3 pt-1">
+          <button id="btn-primary-cta" type="button" class="key-orange w-full py-3.5 text-sm font-bold tracking-wide">
+            朝の記録とPVTテスト（2分）
+          </button>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button id="btn-open-nap" type="button" class="key py-2.5 text-xs font-bold">
+              25分仮眠タイマー
+            </button>
+            <button id="btn-open-cbti" type="button" class="key-dark py-2.5 text-xs font-bold">
+              眠れない時（3分）
+            </button>
+          </div>
+        </div>
+
+      </section>
+
+      <!-- ==================== VIEW 2: 記録（朝 / 夜 切替・日付ペアリング） ==================== -->
+      <section id="view-log" class="hidden space-y-5">
+
+        <div class="grid grid-cols-2 gap-2 p-1 bg-[#E0DED6] border border-[#C7C5BC] rounded-[4px]">
+          <button id="sub-tab-am" type="button" class="py-2 rounded-[3px] text-xs font-bold bg-[#202221] text-[#F5F4EF]">朝（起床＋PVT）</button>
+          <button id="sub-tab-pm" type="button" class="py-2 rounded-[3px] text-xs font-bold text-[#6E6D66]">夜（前夜行動）</button>
+        </div>
+
+        <!-- AM Panel -->
+        <div id="panel-am" class="space-y-5">
+          <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-4 space-y-4">
+            <div class="flex items-center justify-between text-[11px] text-[#6E6D66]">
+              <span>記録日（今朝）</span>
+              <span id="am-date-label" class="mono font-bold text-[#171817]">2026-12-11</span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+              <div class="min-w-0">
+                <label for="in-bed" class="block text-[11px] text-[#6E6D66] mb-1">昨夜の消灯</label>
+                <input id="in-bed" type="time" value="00:15" class="field mono text-base font-bold" />
+              </div>
+              <div class="min-w-0">
+                <label for="in-wake" class="block text-[11px] text-[#6E6D66] mb-1">今朝の起床</label>
+                <input id="in-wake" type="time" value="06:40" class="field mono text-base font-bold" />
+              </div>
+            </div>
+
+            <div>
+              <span class="block text-[11px] text-[#6E6D66] mb-1.5">熟睡感（1 悪い 〜 5 良い）</span>
+              <div class="grid grid-cols-5 gap-1.5">
+                <button type="button" data-q="1" class="q-btn key py-2 mono text-sm font-bold">1</button>
+                <button type="button" data-q="2" class="q-btn key py-2 mono text-sm font-bold">2</button>
+                <button type="button" data-q="3" class="q-btn key-dark py-2 mono text-sm font-bold">3</button>
+                <button type="button" data-q="4" class="q-btn key py-2 mono text-sm font-bold">4</button>
+                <button type="button" data-q="5" class="q-btn key py-2 mono text-sm font-bold">5</button>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between pt-1">
+              <label for="in-light" class="text-xs font-medium text-[#171817] cursor-pointer">起床後30分以内に屋外光を浴びた</label>
+              <input id="in-light" type="checkbox" checked class="w-4 h-4 accent-[#EA4C1D]" />
+            </div>
+
+            <details class="pt-2 border-t border-[#DEDCD4]">
+              <summary class="text-[11px] text-[#6E6D66] cursor-pointer select-none">詳細（入眠まで・途中覚醒）を入力</summary>
+              <div class="grid grid-cols-2 gap-3 mt-2.5">
+                <div class="min-w-0">
+                  <label for="in-sol" class="block text-[10px] text-[#6E6D66] mb-1">入眠まで（分）</label>
+                  <input id="in-sol" type="number" min="0" max="180" value="15" class="field mono px-2.5 py-1.5 text-sm font-bold" />
+                </div>
+                <div class="min-w-0">
+                  <label for="in-waso" class="block text-[10px] text-[#6E6D66] mb-1">途中覚醒（分）</label>
+                  <input id="in-waso" type="number" min="0" max="180" value="5" class="field mono px-2.5 py-1.5 text-sm font-bold" />
+                </div>
+              </div>
+            </details>
+
+            <button id="btn-save-am" type="button" class="key-orange w-full py-2.5 text-xs font-bold">
+              朝の記録を保存
+            </button>
+          </div>
+
+          <!-- PVT Instrument -->
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-[#171817]">PVT 反応テスト</span>
+              <div class="flex items-center gap-1">
+                <button id="pvt-m-8" type="button" class="px-2 py-0.5 mono text-[10px] font-bold rounded-[2px] bg-[#202221] text-white">体験8回</button>
+                <button id="pvt-m-25" type="button" class="px-2 py-0.5 mono text-[10px] font-bold rounded-[2px] bg-[#E0DED6] text-[#6E6D66]">本番2分</button>
+              </div>
+            </div>
+
+            <button id="pvt-pad" type="button" class="pvt-pad lcd w-full h-40 flex flex-col items-center justify-center gap-1.5 transition-colors">
+              <span id="pvt-title" class="mono text-lg font-bold text-white">押して開始</span>
+              <span id="pvt-sub" class="text-[11px] text-[#8E9490]">オレンジに点灯したら即タップ</span>
+            </button>
+
+            <div class="flex items-center justify-between mono text-[11px] text-[#6E6D66]">
+              <span id="pvt-count">0 / 8</span>
+              <span id="pvt-last">--- ms</span>
+              <button id="btn-pvt-reset" type="button" class="text-[#EA4C1D] font-bold hidden">やり直す</button>
+            </div>
+
+            <div id="pvt-done" class="hidden bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-3.5 flex items-center justify-between">
+              <div>
+                <p class="mono text-sm font-bold text-[#171817]" id="pvt-done-rt">-- ms</p>
+                <p class="text-[11px] text-[#6E6D66]" id="pvt-done-msg">--</p>
+              </div>
+              <span id="pvt-done-badge" class="mono text-[10px] font-bold px-2 py-1 rounded-[2px] bg-[#1C7C47] text-white">良好</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- PM Panel (Pairs automatically with NEXT morning) -->
+        <div id="panel-pm" class="hidden space-y-5">
+          <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-4 space-y-4">
+            <div class="flex items-center justify-between text-[11px] text-[#6E6D66]">
+              <span>今夜の行動（明朝の睡眠と自動紐づけ）</span>
+              <span id="pm-date-label" class="mono font-bold text-[#171817]">2026-12-11</span>
+            </div>
+
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-bold">カフェイン（今日）</span>
+                <span id="pm-caf-val" class="mono text-xs font-bold text-[#EA4C1D]">0 mg</span>
+              </div>
+              <div class="grid grid-cols-4 gap-1.5">
+                <button type="button" data-mg="0" class="pm-caf-btn key-dark py-2 text-xs font-bold">なし</button>
+                <button type="button" data-mg="100" class="pm-caf-btn key py-2 text-xs font-bold">1杯</button>
+                <button type="button" data-mg="200" class="pm-caf-btn key py-2 text-xs font-bold">2杯</button>
+                <button type="button" data-mg="350" class="pm-caf-btn key py-2 text-xs font-bold">多め</button>
+              </div>
+              <div id="pm-caf-time-wrap" class="hidden flex items-center justify-between pt-1">
+                <label for="pm-caf-time" class="text-[11px] text-[#6E6D66] shrink-0">最後に飲んだ時刻</label>
+                <input id="pm-caf-time" type="time" value="15:00" class="field mono text-xs font-bold !w-28 !h-9 !leading-8" />
+              </div>
+              <p id="pm-caf-warn" class="hidden text-[11px] font-bold text-[#EA4C1D]"></p>
+            </div>
+
+            <div class="space-y-2 pt-3 border-t border-[#DEDCD4]">
+              <span class="block text-xs font-bold">ベッドにスマホを持ち込む？</span>
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" data-ph="none" class="pm-ph-btn key-dark py-2 text-xs font-bold">机で充電</button>
+                <button type="button" data-ph="passive" class="pm-ph-btn key py-2 text-xs font-bold">動画のみ</button>
+                <button type="button" data-ph="interactive" class="pm-ph-btn key py-2 text-xs font-bold">SNS/ゲーム</button>
+              </div>
+              <p id="pm-ph-warn" class="hidden text-[11px] font-bold text-[#EA4C1D]"></p>
+            </div>
+
+            <div class="space-y-2 pt-3 border-t border-[#DEDCD4]">
+              <span class="block text-xs font-bold">就寝4時間以内のきつい運動</span>
+              <div class="grid grid-cols-2 gap-1.5">
+                <button type="button" data-ex="0" class="pm-ex-btn key-dark py-2 text-xs font-bold">なし</button>
+                <button type="button" data-ex="1" class="pm-ex-btn key py-2 text-xs font-bold">あり</button>
+              </div>
+            </div>
+
+            <button id="btn-goodnight" type="button" class="key-orange w-full py-3.5 text-sm font-bold tracking-wide">
+              記録して「おやすみ」にする
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: 推移（グラフ＋最適時間逆算＋弱点＋書き出し） ==================== -->
+      <section id="view-trend" class="hidden space-y-5">
+
+        <!-- 1. Single Clean Chart -->
+        <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-[#171817]">14日間の推移</span>
+            <span class="mono text-[10px] text-[#6E6D66]">棒: 睡眠(h) ／ 線: 反応(ms)</span>
+          </div>
+          <div class="relative h-52 w-full">
+            <canvas id="trendChart"></canvas>
+          </div>
+        </div>
+
+        <!-- 2. 3-Metric Instrument Row (Optimal TST / SJL / WCS) -->
+        <div class="grid grid-cols-3 gap-2">
+          <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-3">
+            <p class="text-[10px] text-[#6E6D66]">個人最適時間</p>
+            <p id="tr-opt" class="mono text-lg font-bold text-[#171817] mt-1">7.0h</p>
+            <p id="tr-opt-sub" class="text-[9px] text-[#6E6D66] mt-0.5">PVT底打ち点</p>
+          </div>
+          <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-3">
+            <p class="text-[10px] text-[#6E6D66]">平休日のズレ</p>
+            <p id="tr-sjl" class="mono text-lg font-bold mt-1">--分</p>
+            <p class="text-[9px] text-[#6E6D66] mt-0.5">目安 &lt;60分</p>
+          </div>
+          <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-3">
+            <p class="text-[10px] text-[#6E6D66]">週末寝だめ</p>
+            <p id="tr-wcs" class="mono text-lg font-bold mt-1">--分</p>
+            <p class="text-[9px] text-[#6E6D66] mt-0.5">目安 ≤+120分</p>
+          </div>
+        </div>
+
+        <!-- 3. Your #1 Bottleneck (Paired Prev-Night -> Next-Morning) -->
+        <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-4 space-y-1.5">
+          <div class="flex items-center justify-between">
+            <p class="mono text-[10px] font-bold tracking-widest text-[#EA4C1D] uppercase">TOP BOTTLENECK</p>
+            <span id="tr-pair-count" class="mono text-[10px] text-[#6E6D66]">前夜ペア 14組</span>
+          </div>
+          <p id="tr-top-factor" class="text-sm font-bold text-[#171817]">午後〜夕方の高用量カフェイン</p>
+          <p id="tr-top-action" class="text-xs text-[#6E6D66]">14:00以降のカフェインを止める</p>
+        </div>
+
+        <!-- 4. Export / Import / Reset Bar -->
+        <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-3.5 space-y-2.5">
+          <p class="mono text-[10px] font-bold tracking-widest text-[#6E6D66] uppercase">DATA BACKUP</p>
+          <div class="grid grid-cols-3 gap-2">
+            <button id="btn-export-csv" type="button" class="key py-1.5 mono text-[11px] font-bold">CSV保存</button>
+            <button id="btn-export-json" type="button" class="key py-1.5 mono text-[11px] font-bold">JSON保存</button>
+            <label class="key py-1.5 mono text-[11px] font-bold text-center cursor-pointer block">
+              JSON復元
+              <input id="in-import-json" type="file" accept="application/json,.json" class="hidden" />
+            </label>
+          </div>
+          <div class="flex items-center justify-between pt-1 text-[11px] text-[#6E6D66]">
+            <button id="btn-reload-demo" type="button" class="underline hover:text-[#171817]">14日サンプルに戻す</button>
+            <button id="btn-clear-all" type="button" class="underline text-[#EA4C1D]">記録を初期化</button>
+          </div>
+        </div>
+
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== 3-KEY HARDWARE BOTTOM NAV ==================== -->
+  <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#E0DED6] border-t border-[#A4A198] border-x border-[#C7C5BC] px-3 py-2 z-30">
+    <div class="grid grid-cols-3 gap-2">
+      <button type="button" data-view="today" class="nav-btn nav-active flex items-center justify-center gap-2 py-2.5 rounded-[3px] border border-[#A4A198] text-xs font-bold">
+        <span class="nav-led led led-off"></span>
+        <span>今日</span>
+      </button>
+      <button type="button" data-view="log" class="nav-btn bg-[#ECEAE3] text-[#171817] flex items-center justify-center gap-2 py-2.5 rounded-[3px] border border-[#A4A198] text-xs font-bold">
+        <span class="nav-led led led-off"></span>
+        <span>記録</span>
+      </button>
+      <button type="button" data-view="trend" class="nav-btn bg-[#ECEAE3] text-[#171817] flex items-center justify-center gap-2 py-2.5 rounded-[3px] border border-[#A4A198] text-xs font-bold">
+        <span class="nav-led led led-off"></span>
+        <span>推移</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ==================== MODAL: POWER NAP ==================== -->
+  <div id="modal-nap" class="fixed inset-0 z-50 hidden bg-black/65 flex items-center justify-center p-5">
+    <div class="w-full max-w-xs bg-[#ECEAE3] border-2 border-[#171817] rounded-[4px] p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold">パワーナップ（上限60分）</span>
+        <button id="btn-close-nap" type="button" class="key px-2 py-0.5 mono text-xs font-bold">✕</button>
+      </div>
+      <div class="grid grid-cols-3 gap-1.5">
+        <button type="button" data-min="20" class="nap-btn key py-1.5 mono text-xs font-bold">20m</button>
+        <button type="button" data-min="25" class="nap-btn key-dark py-1.5 mono text-xs font-bold">25m</button>
+        <button type="button" data-min="30" class="nap-btn key py-1.5 mono text-xs font-bold">30m</button>
+      </div>
+      <div class="lcd text-center py-5">
+        <p id="nap-clock" class="mono text-4xl font-bold tracking-wider">25:00</p>
+        <p id="nap-state" class="text-[10px] text-[#8E9490] mt-1">待機中</p>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btn-nap-go" type="button" class="key-orange py-2.5 text-xs font-bold">開始</button>
+        <button id="btn-nap-reset" type="button" class="key py-2.5 text-xs font-bold">リセット</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: CBT-I 3-MIN ==================== -->
+  <div id="modal-cbti" class="fixed inset-0 z-50 hidden bg-black/70 flex items-center justify-center p-5">
+    <div class="w-full max-w-xs bg-[#ECEAE3] border-2 border-[#171817] rounded-[4px] p-5 space-y-4 shadow-2xl max-h-[82vh] flex flex-col">
+      <div class="flex items-center justify-between shrink-0">
+        <span class="text-xs font-bold">眠れない時の手順（3分）</span>
+        <button id="btn-close-cbti" type="button" class="key px-2 py-0.5 mono text-xs font-bold">✕</button>
+      </div>
+      <div id="cbti-body" class="flex-1 overflow-y-auto space-y-2.5 text-xs leading-relaxed"></div>
+      <div id="cbti-btns" class="space-y-1.5 shrink-0 pt-2 border-t border-[#C7C5BC]"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SLEEP LOCK ==================== -->
+  <div id="modal-lock" class="fixed inset-0 z-50 hidden bg-[#111312] text-[#F2F1EC] flex flex-col items-center justify-between p-8 text-center">
+    <div class="mt-14 space-y-3">
+      <span class="mono text-[10px] tracking-widest text-[#EA4C1D] font-bold">SLEEP LOCK</span>
+      <p id="lock-time" class="mono text-6xl font-bold tracking-wider">--:--</p>
+      <p class="text-xs text-[#8E9490] pt-2">スマホを机に置いて画面を伏せてください。</p>
+    </div>
+    <div class="w-full max-w-xs space-y-3 mb-8">
+      <button id="btn-lock-cbti" type="button" class="w-full py-3 rounded-[3px] bg-[#1E211F] border border-[#383D3A] text-xs font-bold text-[#D5D8D3]">
+        20分以上眠れない
+      </button>
+      <button id="btn-lock-end" type="button" class="key-orange w-full py-3.5 text-sm font-bold">
+        起床して記録へ
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SETTINGS ==================== -->
+  <div id="modal-settings" class="fixed inset-0 z-50 hidden bg-black/65 flex items-center justify-center p-5">
+    <div class="w-full max-w-xs bg-[#ECEAE3] border-2 border-[#171817] rounded-[4px] p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold">基本設定・個人診断</span>
+        <button id="btn-close-settings" type="button" class="key px-2 py-0.5 mono text-xs font-bold">✕</button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <div>
+          <label for="s-exam" class="block text-[11px] text-[#6E6D66] mb-1">試験名</label>
+          <input id="s-exam" type="text" class="field px-2.5 py-1.5 text-xs font-bold" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="min-w-0">
+            <label for="s-date" class="block text-[11px] text-[#6E6D66] mb-1">試験日</label>
+            <input id="s-date" type="date" class="field mono text-xs font-bold !h-9 !leading-8" />
+          </div>
+          <div class="min-w-0">
+            <label for="s-wake" class="block text-[11px] text-[#6E6D66] mb-1">目標起床</label>
+            <input id="s-wake" type="time" class="field mono text-xs font-bold !h-9 !leading-8" />
+          </div>
+        </div>
+        <div>
+          <label for="s-chrono" class="block text-[11px] text-[#6E6D66] mb-1">体内時計タイプ</label>
+          <select id="s-chrono" class="field px-2.5 py-1.5 text-xs font-bold">
+            <option value="morning">朝型</option>
+            <option value="intermediate">中間型</option>
+            <option value="evening">夜型</option>
+          </select>
+        </div>
+        <div>
+          <label for="s-dbas" class="block text-[11px] text-[#6E6D66] mb-1">「寝ないと終わる」不安の強さ: <span id="s-dbas-v" class="mono font-bold text-[#EA4C1D]">7</span>/10</label>
+          <input id="s-dbas" type="range" min="1" max="10" value="7" class="w-full" />
+        </div>
+      </div>
+      <button id="btn-save-settings" type="button" class="key-orange w-full py-2.5 text-xs font-bold">保存して反映</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const KEY = 'es01_sleep_v3';
+      function loadStore() { try { const r = localStorage.getItem(KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
+      function saveStore(d) { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) {} }
+
+      // Date helpers (YYYY-MM-DD local)
+      function getTodayStr() {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      }
+      function prevDateStr(isoDate) {
+        const [y, m, d] = isoDate.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        dt.setDate(dt.getDate() - 1);
+        return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+      }
+      function isWeekendDate(isoDate) {
+        const [y, m, d] = isoDate.split('-').map(Number);
+        const dow = new Date(y, m - 1, d).getDay();
+        return dow === 0 || dow === 6;
+      }
+      function shortDate(isoDate) {
+        return isoDate.slice(5).replace('-', '/');
+      }
+
+      function toMin(t) { if (!t || !t.includes(':')) return 0; const [h, m] = t.split(':').map(Number); return h * 60 + m; }
+      function toHHMM(m) { const x = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'); }
+      function calcTib(b, w) { let bm = toMin(b), wm = toMin(w); if (wm <= bm) wm += 1440; return wm - bm; }
+      function calcMid(b, w) { let bm = toMin(b); if (bm >= 720) bm -= 1440; let wm = toMin(w); if (wm < bm) wm += 1440; return (bm + wm) / 2; }
+      function avg(a) { return a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0; }
+      function sd(a) { if (a.length < 2) return 0; const m = avg(a); return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / a.length); }
+      function corr(x, y) {
+        if (x.length < 4 || x.length !== y.length) return 0;
+        const mx = avg(x), my = avg(y);
+        let n = 0, dx = 0, dy = 0;
+        for (let i = 0; i < x.length; i++) { const a = x[i] - mx, b = y[i] - my; n += a * b; dx += a * a; dy += b * b; }
+        return (dx && dy) ? n / Math.sqrt(dx * dy) : 0;
+      }
+
+      function toast(msg) {
+        const el = document.getElementById('toast');
+        document.getElementById('toast-text').textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(window.__t);
+        window.__t = setTimeout(() => el.classList.add('hidden'), 2400);
+      }
+
+      // Proper Date-Keyed Demo Dataset (mornings[D] pairs with evenings[D-1])
+      function demoData() {
+        const mornings = {
+          '2026-11-28': { bed: '01:30', wake: '09:45', sol: 20, waso: 5,  q: 4, light: false, rt: 264, lap: 0 },
+          '2026-11-29': { bed: '01:45', wake: '09:30', sol: 25, waso: 10, q: 3, light: false, rt: 268, lap: 1 },
+          '2026-11-30': { bed: '00:45', wake: '06:30', sol: 30, waso: 10, q: 2, light: true,  rt: 326, lap: 3 },
+          '2026-12-01': { bed: '00:05', wake: '06:40', sol: 15, waso: 5,  q: 3, light: true,  rt: 284, lap: 1 },
+          '2026-12-02': { bed: '23:30', wake: '06:45', sol: 12, waso: 0,  q: 4, light: true,  rt: 258, lap: 0 },
+          '2026-12-03': { bed: '00:50', wake: '06:30', sol: 28, waso: 15, q: 3, light: true,  rt: 318, lap: 3 },
+          '2026-12-04': { bed: '23:45', wake: '06:50', sol: 14, waso: 5,  q: 4, light: true,  rt: 265, lap: 0 },
+          '2026-12-05': { bed: '01:20', wake: '09:20', sol: 22, waso: 5,  q: 4, light: false, rt: 262, lap: 0 },
+          '2026-12-06': { bed: '01:30', wake: '09:10', sol: 25, waso: 10, q: 3, light: false, rt: 270, lap: 1 },
+          '2026-12-07': { bed: '00:40', wake: '06:30', sol: 32, waso: 10, q: 2, light: true,  rt: 322, lap: 3 },
+          '2026-12-08': { bed: '23:40', wake: '06:50', sol: 14, waso: 5,  q: 4, light: true,  rt: 261, lap: 0 },
+          '2026-12-09': { bed: '23:25', wake: '06:50', sol: 10, waso: 5,  q: 4, light: true,  rt: 257, lap: 0 },
+          '2026-12-10': { bed: '01:00', wake: '06:30', sol: 25, waso: 12, q: 3, light: true,  rt: 315, lap: 2 },
+          '2026-12-11': { bed: '00:15', wake: '06:40', sol: 16, waso: 5,  q: 4, light: true,  rt: 290, lap: 1 }
+        };
+        // Evenings keyed by previous evening date (D-1) affecting morning D
+        const evenings = {
+          '2026-11-27': { caf: 100, cafTime: '14:00', ph: 'interactive', exLate: false },
+          '2026-11-28': { caf: 200, cafTime: '16:30', ph: 'interactive', exLate: false },
+          '2026-11-29': { caf: 350, cafTime: '18:00', ph: 'interactive', exLate: false },
+          '2026-11-30': { caf: 100, cafTime: '14:30', ph: 'passive',     exLate: false },
+          '2026-12-01': { caf: 100, cafTime: '13:00', ph: 'none',        exLate: false },
+          '2026-12-02': { caf: 350, cafTime: '17:30', ph: 'interactive', exLate: true  },
+          '2026-12-03': { caf: 100, cafTime: '14:00', ph: 'passive',     exLate: false },
+          '2026-12-04': { caf: 100, cafTime: '13:30', ph: 'interactive', exLate: false },
+          '2026-12-05': { caf: 200, cafTime: '16:00', ph: 'interactive', exLate: false },
+          '2026-12-06': { caf: 350, cafTime: '18:30', ph: 'interactive', exLate: false },
+          '2026-12-07': { caf: 100, cafTime: '13:00', ph: 'none',        exLate: false },
+          '2026-12-08': { caf: 0,   cafTime: '12:00', ph: 'none',        exLate: false },
+          '2026-12-09': { caf: 350, cafTime: '19:00', ph: 'interactive', exLate: false },
+          '2026-12-10': { caf: 100, cafTime: '15:00', ph: 'passive',     exLate: false }
+        };
+        return {
+          profile: { examName: '共通テスト', examDate: '2027-01-16', targetWake: '06:30', chronotype: 'evening', dbas: 7 },
+          maskMode: false,
+          mornings,
+          evenings
+        };
+      }
+
+      let state = loadStore() || demoData();
+      if (!state.mornings || !state.evenings) { state = demoData(); saveStore(state); }
+
+      let amQ = 3;
+      let pmDraft = { caf: 0, cafTime: '15:00', ph: 'none', exLate: false };
+
+      // Estimate Personal Optimal Sleep Duration from TST vs Next-Morning PVT Curve
+      function estimateOptimalTst(pairedList) {
+        const valid = pairedList.filter(x => x.rt > 0 && x.tst >= 240);
+        if (valid.length < 7) {
+          return { optMin: 450, learned: false, n: valid.length };
+        }
+        // Candidate durations (6.0h to 8.5h in 30m steps)
+        const candidates = [360, 390, 420, 450, 480, 510];
+        const bandwidth = 48; // Gaussian kernel bandwidth in minutes
+        const scored = candidates.map(T => {
+          let wSum = 0, lossSum = 0;
+          for (const row of valid) {
+            const diff = (row.tst - T) / bandwidth;
+            const w = Math.exp(-0.5 * diff * diff);
+            const loss = row.rt + (row.lap || 0) * 25;
+            wSum += w;
+            lossSum += w * loss;
+          }
+          return { T, wSum, estLoss: wSum > 0.35 ? lossSum / wSum : Infinity };
+        }).filter(c => Number.isFinite(c.estLoss));
+
+        if (!scored.length) return { optMin: 450, learned: false, n: valid.length };
+
+        const minLoss = Math.min(...scored.map(s => s.estLoss));
+        // Smallest duration that achieves within +10ms of the personal PVT floor (saturation knee)
+        const knee = scored.find(s => s.estLoss <= minLoss + 10) || scored[0];
+        return { optMin: knee.T, learned: true, n: valid.length };
+      }
+
+      function compute() {
+        const dates = Object.keys(state.mornings).sort();
+        const list = dates.map(d => {
+          const m = state.mornings[d];
+          const prevKey = prevDateStr(d);
+          const ev = state.evenings[prevKey] || null; // Strictly paired D-1 evening -> D morning
+          const tib = calcTib(m.bed, m.wake);
+          const tst = Math.max(60, tib - (m.sol || 0) - (m.waso || 0));
+          const se = tib ? Math.min(100, Math.round((tst / tib) * 100)) : 85;
+          const mid = calcMid(m.bed, m.wake);
+          return {
+            date: d,
+            short: shortDate(d),
+            wk: isWeekendDate(d),
+            ...m,
+            tib, tst, se, mid,
+            prevEv: ev
+          };
+        });
+
+        const recent14 = list.slice(-14);
+        const r7 = list.slice(-7);
+        const avgTst7 = avg(r7.map(x => x.tst));
+        const avgSe7 = avg(r7.map(x => x.se));
+        const avgSol7 = avg(r7.map(x => x.sol));
+
+        const wkdays = recent14.filter(x => !x.wk);
+        const wkends = recent14.filter(x => x.wk);
+        const sjl = (wkdays.length && wkends.length) ? Math.abs(avg(wkends.map(x => x.mid)) - avg(wkdays.map(x => x.mid))) : 0;
+        const wcs = (wkdays.length && wkends.length) ? (avg(wkends.map(x => x.tst)) - avg(wkdays.map(x => x.tst))) : 0;
+
+        const rts = recent14.filter(x => x.rt > 0).map(x => x.rt);
+        const rtMean = avg(rts);
+        const rtSd = Math.max(12, sd(rts));
+        const latest = list[list.length - 1];
+        const z = (latest && latest.rt) ? (latest.rt - rtMean) / rtSd : 0;
+
+        // 1. Personal Optimal Sleep Duration from TST-PVT curve
+        const opt = estimateOptimalTst(list);
+
+        // Sleep window anchored to personal optimal duration + SE sleep-restriction guard
+        const targetWakeMin = toMin(state.profile.targetWake);
+        let targetDur = opt.optMin;
+        if (avgSe7 > 0 && avgSe7 < 85 && avgSol7 > 25) {
+          targetDur = Math.max(360, opt.optMin - 30); // Sleep efficiency consolidation
+        }
+        const recBed = toHHMM(targetWakeMin - targetDur);
+
+        // 2. Strictly Paired Prev-Night -> Next-Morning N-of-1 Correlation
+        const paired = list.filter(x => x.prevEv !== null);
+        const factors = [
+          {
+            label: '午後〜夕方の高用量カフェイン',
+            r: corr(
+              paired.map(x => {
+                const late = x.prevEv.caf >= 200 && toMin(x.prevEv.cafTime) >= 720;
+                return x.prevEv.caf + (late ? 150 : 0);
+              }),
+              paired.map(x => (x.rt || rtMean) + x.sol * 2)
+            ),
+            focus: '14:00以降のカフェインを止める',
+            reason: '前夜の摂取と翌朝PVTの相関上、最も反応速度を落としている要因です。'
+          },
+          {
+            label: 'ベッド内でのSNS・ゲーム',
+            r: corr(
+              paired.map(x => x.prevEv.ph === 'interactive' ? 2 : x.prevEv.ph === 'passive' ? 1 : 0),
+              paired.map(x => x.sol * 2.5 + (opt.optMin - x.tst) * 0.5)
+            ),
+            focus: '就寝30分前にスマホを机で充電する',
+            reason: '前夜のベッド内操作がある翌朝ほど入眠遅延と睡眠短縮が起きています。'
+          },
+          {
+            label: '就寝4時間以内のきつい運動',
+            r: corr(
+              paired.map(x => x.prevEv.exLate ? 1 : 0),
+              paired.map(x => x.sol + (100 - x.se) * 2)
+            ),
+            focus: 'きつい運動は就寝4時間前までに終える',
+            reason: '遅い時間の高負荷運動が翌朝の睡眠効率を落としています。'
+          }
+        ].sort((a, b) => b.r - a.r);
+
+        // Single Priority Focus
+        let focus = { title: '起床後30分以内に屋外光を浴びる', reason: '体内時計を固定し、夜の寝つきを安定させます。' };
+        if (latest && (latest.tst < opt.optMin - 60 || z >= 0.8)) {
+          focus = { title: '今日13〜15時に25分だけ仮眠する', reason: `あなたの最適時間（${(opt.optMin / 60).toFixed(1)}h）より不足しています。60分以内なら夜の睡眠を邪魔しません。` };
+        } else if (paired.length >= 5 && factors[0] && factors[0].r >= 0.3) {
+          focus = { title: factors[0].focus, reason: factors[0].reason };
+        } else if (wcs > 120 || sjl >= 60) {
+          focus = { title: '週末の寝だめは「+2時間以内」で止める', reason: `現在ズレが${Math.round(sjl)}分あります。休日の遅起きが月曜の集中を下げます。` };
+        }
+
+        // Consistent Single Status
+        let status = '良好', led = 'led-green';
+        if (!latest) { status = '未記録'; led = 'led-off'; }
+        else if (z >= 0.8 || latest.lap >= 2) { status = 'ミス注意'; led = 'led-orange'; }
+        else if (latest.tst < opt.optMin - 60) { status = '睡眠不足'; led = 'led-orange'; }
+        else if (sjl >= 60 || wcs > 120) { status = 'リズム乱れ'; led = 'led-orange'; }
+
+        const todayDt = new Date(getTodayStr() + 'T00:00:00');
+        const examDt = new Date(state.profile.examDate + 'T00:00:00');
+        const days = Math.max(0, Math.ceil((examDt - todayDt) / 86400000));
+
+        return { list, recent14, latest, avgTst7, avgSe7, sjl, wcs, rtMean, rtSd, z, opt, recBed, paired, factors, focus, status, led, days };
+      }
+
+      let chart = null;
+
+      function render() {
+        const c = compute();
+        const todayStr = getTodayStr();
+        document.getElementById('am-date-label').textContent = todayStr;
+        document.getElementById('pm-date-label').textContent = todayStr;
+
+        // Header
+        document.getElementById('hdr-countdown').textContent = `${state.profile.examName}まで ${c.days}日`;
+        document.getElementById('btn-mask-toggle').classList.toggle('hw-on', state.maskMode);
+
+        // VIEW 1: Today
+        document.getElementById('main-led').className = `led ${c.led}`;
+        document.getElementById('main-status').textContent = c.status;
+        document.getElementById('main-bedtime').textContent = c.recBed;
+        document.getElementById('main-waketime').textContent = state.profile.targetWake;
+
+        const subM = document.getElementById('main-sub-metric');
+        const pvtL = document.getElementById('main-pvt-label');
+        if (state.maskMode) {
+          subM.textContent = '数値非表示中';
+          pvtL.textContent = (c.z >= 0.8) ? '見直し推奨' : '安定';
+          pvtL.className = `mono font-bold ${c.z >= 0.8 ? 'text-[#EA4C1D]' : 'text-[#4ADE80]'}`;
+        } else {
+          subM.textContent = c.opt.learned ? `個人最適 ${(c.opt.optMin / 60).toFixed(1)}h` : `暫定 ${(c.opt.optMin / 60).toFixed(1)}h`;
+          if (!c.latest || !c.latest.rt) {
+            pvtL.textContent = '未計測';
+            pvtL.className = 'mono font-bold text-[#8E9490]';
+          } else if (c.z >= 0.8 || c.latest.lap >= 2) {
+            pvtL.textContent = `低下 (${c.latest.rt}ms)`;
+            pvtL.className = 'mono font-bold text-[#EA4C1D]';
+          } else {
+            pvtL.textContent = `基準内 (${c.latest.rt}ms)`;
+            pvtL.className = 'mono font-bold text-[#4ADE80]';
+          }
+        }
+
+        document.getElementById('focus-title').textContent = c.focus.title;
+        document.getElementById('focus-reason').textContent = c.focus.reason;
+
+        // VIEW 3: Trend
+        document.getElementById('tr-opt').textContent = `${(c.opt.optMin / 60).toFixed(1)}h`;
+        document.getElementById('tr-opt-sub').textContent = c.opt.learned ? `PVT底打ち(${c.opt.n}日)` : `学習中(${c.opt.n}/7日)`;
+
+        const sjlEl = document.getElementById('tr-sjl');
+        sjlEl.textContent = `${Math.round(c.sjl)}分`;
+        sjlEl.className = `mono text-lg font-bold mt-1 ${c.sjl >= 60 ? 'text-[#EA4C1D]' : 'text-[#1C7C47]'}`;
+
+        const wcsEl = document.getElementById('tr-wcs');
+        wcsEl.textContent = `${c.wcs >= 0 ? '+' : ''}${Math.round(c.wcs)}分`;
+        wcsEl.className = `mono text-lg font-bold mt-1 ${c.wcs > 120 ? 'text-[#EA4C1D]' : 'text-[#1C7C47]'}`;
+
+        document.getElementById('tr-pair-count').textContent = `前夜ペア ${c.paired.length}組`;
+        if (c.paired.length < 5) {
+          document.getElementById('tr-top-factor').textContent = `ペア収集中（あと${5 - c.paired.length}組）`;
+          document.getElementById('tr-top-action').textContent = '前夜の記録と翌朝PVTが5組揃うと、固有の弱点を特定します。';
+        } else {
+          document.getElementById('tr-top-factor').textContent = `${c.factors[0].label}（r=${c.factors[0].r.toFixed(2)}）`;
+          document.getElementById('tr-top-action').textContent = c.factors[0].focus;
+        }
+
+        drawChart(c.recent14);
+      }
+
+      function drawChart(list) {
+        const ctx = document.getElementById('trendChart');
+        if (!ctx || typeof Chart === 'undefined') return;
+        if (chart) chart.destroy();
+        chart = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: list.map(x => x.short),
+            datasets: [
+              {
+                label: '睡眠(h)',
+                data: list.map(x => Number((x.tst / 60).toFixed(1))),
+                backgroundColor: '#242625',
+                borderRadius: 0,
+                yAxisID: 'y'
+              },
+              {
+                label: '反応(ms)',
+                data: list.map(x => x.rt || null),
+                type: 'line',
+                borderColor: '#EA4C1D',
+                backgroundColor: '#EA4C1D',
+                borderWidth: 2,
+                pointRadius: 2.5,
+                tension: 0,
+                yAxisID: 'y1'
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { ticks: { color: '#6E6D66', font: { family: 'IBM Plex Mono', size: 9 } }, grid: { display: false } },
+              y: { position: 'left', min: 4, max: 10, ticks: { color: '#171817', font: { family: 'IBM Plex Mono', size: 9 } }, grid: { color: 'rgba(23,24,23,0.08)' } },
+              y1: { position: 'right', min: 220, max: 380, ticks: { color: '#EA4C1D', font: { family: 'IBM Plex Mono', size: 9 } }, grid: { display: false } }
+            }
+          }
+        });
+      }
+
+      // Navigation
+      function goView(v) {
+        ['today', 'log', 'trend'].forEach(id => {
+          document.getElementById('view-' + id).classList.toggle('hidden', id !== v);
+        });
+        document.querySelectorAll('.nav-btn').forEach(b => {
+          const on = b.dataset.view === v;
+          b.classList.toggle('nav-active', on);
+          b.classList.toggle('bg-[#ECEAE3]', !on);
+          b.classList.toggle('text-[#171817]', !on);
+        });
+        if (v === 'trend') render();
+      }
+      document.querySelectorAll('.nav-btn').forEach(b => b.addEventListener('click', () => goView(b.dataset.view)));
+      document.getElementById('btn-primary-cta').addEventListener('click', () => { goView('log'); setLogTab('am'); });
+
+      function setLogTab(t) {
+        const am = t === 'am';
+        document.getElementById('panel-am').classList.toggle('hidden', !am);
+        document.getElementById('panel-pm').classList.toggle('hidden', am);
+        document.getElementById('sub-tab-am').className = am ? 'py-2 rounded-[3px] text-xs font-bold bg-[#202221] text-[#F5F4EF]' : 'py-2 rounded-[3px] text-xs font-bold text-[#6E6D66]';
+        document.getElementById('sub-tab-pm').className = !am ? 'py-2 rounded-[3px] text-xs font-bold bg-[#202221] text-[#F5F4EF]' : 'py-2 rounded-[3px] text-xs font-bold text-[#6E6D66]';
+      }
+      document.getElementById('sub-tab-am').addEventListener('click', () => setLogTab('am'));
+      document.getElementById('sub-tab-pm').addEventListener('click', () => setLogTab('pm'));
+
+      document.getElementById('btn-mask-toggle').addEventListener('click', () => {
+        state.maskMode = !state.maskMode;
+        saveStore(state);
+        if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        });
+      }
+      render();
+        toast(state.maskMode ? '数値非表示をオンにしました' : '数値表示に戻しました');
+      });
+
+      // AM Form (Saves under today's YYYY-MM-DD key)
+      document.querySelectorAll('.q-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          amQ = Number(b.dataset.q);
+          document.querySelectorAll('.q-btn').forEach(x => {
+            x.className = Number(x.dataset.q) === amQ ? 'q-btn key-dark py-2 mono text-sm font-bold' : 'q-btn key py-2 mono text-sm font-bold';
+          });
+        });
+      });
+
+      document.getElementById('btn-save-am').addEventListener('click', () => {
+        const todayStr = getTodayStr();
+        const prev = state.mornings[todayStr] || { rt: 0, lap: 0 };
+        state.mornings[todayStr] = {
+          bed: document.getElementById('in-bed').value || '00:15',
+          wake: document.getElementById('in-wake').value || '06:40',
+          sol: Math.max(0, Number(document.getElementById('in-sol').value) || 0),
+          waso: Math.max(0, Number(document.getElementById('in-waso').value) || 0),
+          q: amQ,
+          light: document.getElementById('in-light').checked,
+          rt: prev.rt,
+          lap: prev.lap
+        };
+        saveStore(state);
+        render();
+        toast(`${todayStr} の朝ログを保存しました`);
+      });
+
+      // PVT Engine
+      const pvt = { max: 8, phase: 'idle', n: 0, goAt: 0, tid: null, rts: [], laps: 0 };
+      const pad = document.getElementById('pvt-pad');
+      const pTitle = document.getElementById('pvt-title');
+      const pSub = document.getElementById('pvt-sub');
+
+      function setPvtMax(m) {
+        if (pvt.phase === 'wait' || pvt.phase === 'go') return;
+        pvt.max = m;
+        document.getElementById('pvt-m-8').className = m === 8 ? 'px-2 py-0.5 mono text-[10px] font-bold rounded-[2px] bg-[#202221] text-white' : 'px-2 py-0.5 mono text-[10px] font-bold rounded-[2px] bg-[#E0DED6] text-[#6E6D66]';
+        document.getElementById('pvt-m-25').className = m === 25 ? 'px-2 py-0.5 mono text-[10px] font-bold rounded-[2px] bg-[#202221] text-white' : 'px-2 py-0.5 mono text-[10px] font-bold rounded-[2px] bg-[#E0DED6] text-[#6E6D66]';
+        resetPvt();
+      }
+      document.getElementById('pvt-m-8').addEventListener('click', () => setPvtMax(8));
+      document.getElementById('pvt-m-25').addEventListener('click', () => setPvtMax(25));
+
+      function resetPvt() {
+        clearTimeout(pvt.tid);
+        pvt.phase = 'idle'; pvt.n = 0; pvt.rts = []; pvt.laps = 0;
+        pad.style.backgroundColor = '#151716';
+        pTitle.textContent = '押して開始'; pTitle.style.color = '#FFFFFF';
+        pSub.textContent = 'オレンジに点灯したら即タップ'; pSub.style.color = '#8E9490';
+        document.getElementById('pvt-count').textContent = `0 / ${pvt.max}`;
+        document.getElementById('pvt-last').textContent = '--- ms';
+        document.getElementById('btn-pvt-reset').classList.add('hidden');
+      }
+      document.getElementById('btn-pvt-reset').addEventListener('click', resetPvt);
+
+      function nextTrial() {
+        pvt.phase = 'wait';
+        pad.style.backgroundColor = '#151716';
+        pTitle.textContent = '待機中…'; pTitle.style.color = '#8E9490';
+        pSub.textContent = '点灯まで待つ'; pSub.style.color = '#5C615E';
+        clearTimeout(pvt.tid);
+        pvt.tid = setTimeout(() => {
+          pvt.phase = 'go';
+          pvt.goAt = performance.now();
+          pad.style.backgroundColor = '#EA4C1D';
+          pTitle.textContent = '今タップ'; pTitle.style.color = '#FFFFFF';
+          pSub.textContent = 'TAP'; pSub.style.color = '#FFE5DC';
+        }, 1300 + Math.random() * 2400);
+      }
+
+      pad.addEventListener('click', () => {
+        if (pvt.phase === 'idle' || pvt.phase === 'done') {
+          resetPvt();
+          document.getElementById('btn-pvt-reset').classList.remove('hidden');
+          nextTrial();
+          return;
+        }
+        if (pvt.phase === 'wait') {
+          pad.style.backgroundColor = '#3A1914';
+          pTitle.textContent = 'フライング'; pTitle.style.color = '#EA4C1D';
+          pSub.textContent = 'もう一度待機します';
+          clearTimeout(pvt.tid);
+          pvt.tid = setTimeout(nextTrial, 800);
+          return;
+        }
+        if (pvt.phase === 'go') {
+          const rt = Math.round(performance.now() - pvt.goAt);
+          if (rt < 120) return;
+          pvt.rts.push(rt);
+          if (rt >= 500) pvt.laps++;
+          pvt.n++;
+          document.getElementById('pvt-count').textContent = `${pvt.n} / ${pvt.max}`;
+          document.getElementById('pvt-last').textContent = `${rt} ms`;
+          if (pvt.n >= pvt.max) {
+            pvt.phase = 'done';
+            const m = Math.round(avg(pvt.rts));
+            pad.style.backgroundColor = '#151716';
+            pTitle.textContent = `${m} ms`; pTitle.style.color = '#4ADE80';
+            pSub.textContent = '完了（もう一度押すと再計測）';
+
+            const todayStr = getTodayStr();
+            if (!state.mornings[todayStr]) {
+              state.mornings[todayStr] = {
+                bed: document.getElementById('in-bed').value || '00:15',
+                wake: document.getElementById('in-wake').value || '06:40',
+                sol: Number(document.getElementById('in-sol').value) || 15,
+                waso: Number(document.getElementById('in-waso').value) || 5,
+                q: amQ,
+                light: document.getElementById('in-light').checked,
+                rt: m,
+                lap: pvt.laps
+              };
+            } else {
+              state.mornings[todayStr].rt = m;
+              state.mornings[todayStr].lap = pvt.laps;
+            }
+            saveStore(state);
+            const c = compute();
+            const bad = (c.z >= 0.8 || pvt.laps >= 2);
+            document.getElementById('pvt-done').classList.remove('hidden');
+            document.getElementById('pvt-done-rt').textContent = `平均 ${m} ms（ラプス ${pvt.laps}回）`;
+            document.getElementById('pvt-done-msg').textContent = bad ? '注意力が低下気味。見直しを増やし昼に25分仮眠を。' : '基準内。集中力は安定しています。';
+            const b = document.getElementById('pvt-done-badge');
+            b.textContent = bad ? 'ミス注意' : '良好';
+            b.className = `mono text-[10px] font-bold px-2 py-1 rounded-[2px] text-white ${bad ? 'bg-[#EA4C1D]' : 'bg-[#1C7C47]'}`;
+            render();
+          } else {
+            nextTrial();
+          }
+        }
+      });
+
+      // PM Form (Saves under today's YYYY-MM-DD evening key -> auto-pairs with tomorrow's morning)
+      function checkPmWarnings() {
+        document.getElementById('pm-caf-val').textContent = `${pmDraft.caf} mg`;
+        document.getElementById('pm-caf-time-wrap').classList.toggle('hidden', pmDraft.caf === 0);
+        const w = document.getElementById('pm-caf-warn');
+        const cm = toMin(pmDraft.cafTime);
+        const bm = toMin(compute().recBed);
+        const dh = ((bm <= cm ? bm + 1440 : bm) - cm) / 60;
+        if (pmDraft.caf >= 200 && dh < 12) {
+          w.classList.remove('hidden');
+          w.textContent = `就寝${dh.toFixed(1)}時間前の高用量摂取です。自覚なしで深い睡眠が削れます。`;
+        } else if (pmDraft.caf >= 100 && dh < 4) {
+          w.classList.remove('hidden');
+          w.textContent = `就寝4時間以内です。これ以降のカフェインは止めましょう。`;
+        } else {
+          w.classList.add('hidden');
+        }
+      }
+
+      document.querySelectorAll('.pm-caf-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          pmDraft.caf = Number(b.dataset.mg);
+          document.querySelectorAll('.pm-caf-btn').forEach(x => {
+            x.className = Number(x.dataset.mg) === pmDraft.caf ? 'pm-caf-btn key-dark py-2 text-xs font-bold' : 'pm-caf-btn key py-2 text-xs font-bold';
+          });
+          checkPmWarnings();
+        });
+      });
+      document.getElementById('pm-caf-time').addEventListener('change', e => { pmDraft.cafTime = e.target.value; checkPmWarnings(); });
+
+      document.querySelectorAll('.pm-ph-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          pmDraft.ph = b.dataset.ph;
+          document.querySelectorAll('.pm-ph-btn').forEach(x => {
+            x.className = x.dataset.ph === pmDraft.ph ? 'pm-ph-btn key-dark py-2 text-xs font-bold' : 'pm-ph-btn key py-2 text-xs font-bold';
+          });
+          const w = document.getElementById('pm-ph-warn');
+          if (pmDraft.ph === 'interactive') {
+            w.classList.remove('hidden');
+            w.textContent = 'ベッド内のSNS・ゲームは入眠を最も遅らせます。';
+          } else {
+            w.classList.add('hidden');
+          }
+        });
+      });
+
+      document.querySelectorAll('.pm-ex-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          pmDraft.exLate = b.dataset.ex === '1';
+          document.querySelectorAll('.pm-ex-btn').forEach(x => {
+            x.className = (x.dataset.ex === '1') === pmDraft.exLate ? 'pm-ex-btn key-dark py-2 text-xs font-bold' : 'pm-ex-btn key py-2 text-xs font-bold';
+          });
+        });
+      });
+
+      let lockTid = null;
+      document.getElementById('btn-goodnight').addEventListener('click', () => {
+        const todayStr = getTodayStr();
+        state.evenings[todayStr] = {
+          caf: pmDraft.caf,
+          cafTime: pmDraft.cafTime,
+          ph: pmDraft.ph,
+          exLate: pmDraft.exLate
+        };
+        saveStore(state);
+        render();
+        document.getElementById('modal-lock').classList.remove('hidden');
+        const tick = () => {
+          const d = new Date();
+          document.getElementById('lock-time').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+        };
+        tick();
+        clearInterval(lockTid);
+        lockTid = setInterval(tick, 10000);
+      });
+
+      document.getElementById('btn-lock-end').addEventListener('click', () => {
+        clearInterval(lockTid);
+        document.getElementById('modal-lock').classList.add('hidden');
+        goView('log'); setLogTab('am');
+      });
+      document.getElementById('btn-lock-cbti').addEventListener('click', openCbti);
+
+      // Power Nap
+      let napSec = 1500, napTid = null;
+      function drawNap() {
+        document.getElementById('nap-clock').textContent = String(Math.floor(napSec / 60)).padStart(2, '0') + ':' + String(napSec % 60).padStart(2, '0');
+      }
+      function beep() {
+        try {
+          const c = new (window.AudioContext || window.webkitAudioContext)();
+          const o = c.createOscillator(), g = c.createGain();
+          o.frequency.value = 528;
+          g.gain.setValueAtTime(0.15, c.currentTime);
+          g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 1);
+          o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 1);
+        } catch (e) {}
+      }
+      document.getElementById('btn-open-nap').addEventListener('click', () => document.getElementById('modal-nap').classList.remove('hidden'));
+      document.getElementById('btn-close-nap').addEventListener('click', () => { clearInterval(napTid); napTid = null; document.getElementById('modal-nap').classList.add('hidden'); });
+      document.querySelectorAll('.nap-btn').forEach(b => b.addEventListener('click', () => {
+        clearInterval(napTid); napTid = null;
+        napSec = Number(b.dataset.min) * 60; drawNap();
+        document.getElementById('nap-state').textContent = `${b.dataset.min}分セット`;
+        document.querySelectorAll('.nap-btn').forEach(x => x.className = x === b ? 'nap-btn key-dark py-1.5 mono text-xs font-bold' : 'nap-btn key py-1.5 mono text-xs font-bold');
+      }));
+      document.getElementById('btn-nap-go').addEventListener('click', () => {
+        if (napTid) return;
+        document.getElementById('nap-state').textContent = '計測中';
+        napTid = setInterval(() => {
+          napSec--; drawNap();
+          if (napSec <= 0) { clearInterval(napTid); napTid = null; beep(); document.getElementById('nap-state').textContent = '終了・光を浴びる'; toast('仮眠終了'); }
+        }, 1000);
+      });
+      document.getElementById('btn-nap-reset').addEventListener('click', () => { clearInterval(napTid); napTid = null; napSec = 1500; drawNap(); document.getElementById('nap-state').textContent = '待機中'; });
+
+      // CBT-I 3-Min
+      const cbti = {
+        s: { t: '今の状態を選んでください。', o: [{ l: '20分以上眠れない', n: 'a' }, { l: '「明日ヤバい」と焦る', n: 'b' }, { l: '頭が冴えて止まらない', n: 'c' }] },
+        a: { t: '一度布団を出て、暗い部屋で単調な本を読み、眠気が来てから戻ってください。時計は見ないこと。', o: [{ l: '布団を出る', n: 'x' }, { l: '焦りも抑えたい', n: 'b' }] },
+        b: { t: '1晩の睡眠不足では、記憶再生や処理速度は落ちません。落ちるのは単純な注意だけなので、明日の見直しを1回増やせば対応できます。', o: [{ l: '力を抜いて閉じる', n: 'x' }] },
+        c: { t: '無理に眠ろうとすると逆効果です。「今は目が冴えている」と受け入れ、吐く息を吸う息より2秒だけ長くして目を閉じてください。', o: [{ l: 'スマホを伏せる', n: 'x' }] },
+        x: { t: 'スマホを机に置いて画面を伏せましょう。', o: [{ l: '閉じる', n: 'close' }] }
+      };
+      function openCbti() { document.getElementById('modal-cbti').classList.remove('hidden'); document.getElementById('cbti-body').innerHTML = ''; stepCbti('s'); }
+      function stepCbti(k, q) {
+        if (k === 'close') { document.getElementById('modal-cbti').classList.add('hidden'); return; }
+        const body = document.getElementById('cbti-body');
+        if (q) body.innerHTML += `<div class="text-right"><span class="inline-block bg-[#202221] text-white px-2.5 py-1.5 rounded-[3px]">${q}</span></div>`;
+        body.innerHTML += `<div class="bg-[#F5F4EF] border border-[#C7C5BC] p-3 rounded-[3px]">${cbti[k].t}</div>`;
+        body.scrollTop = body.scrollHeight;
+        const btns = document.getElementById('cbti-btns');
+        btns.innerHTML = cbti[k].o.map((o, i) => `<button type="button" data-i="${i}" class="c-opt key w-full text-left px-3 py-2 text-xs font-bold">${o.l}</button>`).join('');
+        btns.querySelectorAll('.c-opt').forEach(b => b.addEventListener('click', () => { const c = cbti[k].o[Number(b.dataset.i)]; stepCbti(c.n, c.l); }));
+      }
+      document.getElementById('btn-open-cbti').addEventListener('click', openCbti);
+      document.getElementById('btn-close-cbti').addEventListener('click', () => document.getElementById('modal-cbti').classList.add('hidden'));
+
+      // Settings
+      document.getElementById('btn-open-settings').addEventListener('click', () => {
+        document.getElementById('s-exam').value = state.profile.examName;
+        document.getElementById('s-date').value = state.profile.examDate;
+        document.getElementById('s-wake').value = state.profile.targetWake;
+        document.getElementById('s-chrono').value = state.profile.chronotype;
+        document.getElementById('s-dbas').value = state.profile.dbas;
+        document.getElementById('s-dbas-v').textContent = state.profile.dbas;
+        document.getElementById('modal-settings').classList.remove('hidden');
+      });
+      document.getElementById('btn-close-settings').addEventListener('click', () => document.getElementById('modal-settings').classList.add('hidden'));
+      document.getElementById('s-dbas').addEventListener('input', e => { document.getElementById('s-dbas-v').textContent = e.target.value; });
+      document.getElementById('btn-save-settings').addEventListener('click', () => {
+        state.profile.examName = document.getElementById('s-exam').value.trim() || '本番';
+        state.profile.examDate = document.getElementById('s-date').value || '2027-01-16';
+        state.profile.targetWake = document.getElementById('s-wake').value || '06:30';
+        state.profile.chronotype = document.getElementById('s-chrono').value;
+        state.profile.dbas = Number(document.getElementById('s-dbas').value);
+        if (state.profile.dbas >= 8) state.maskMode = true;
+        saveStore(state);
+        document.getElementById('modal-settings').classList.add('hidden');
+        render();
+        toast('設定を反映しました');
+      });
+
+      // Export / Import / Reset
+      function downloadBlob(content, filename, mime) {
+        const blob = new Blob([content], { type: mime });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      document.getElementById('btn-export-csv').addEventListener('click', () => {
+        const c = compute();
+        const header = 'date,bed,wake,tst_min,se_pct,sol_min,waso_min,quality,morning_light,pvt_rt_ms,pvt_lapses,prev_caf_mg,prev_caf_time,prev_phone,prev_ex_late\n';
+        const rows = c.list.map(r => [
+          r.date, r.bed, r.wake, r.tst, r.se, r.sol, r.waso, r.q, r.light ? 1 : 0, r.rt || '', r.lap || 0,
+          r.prevEv ? r.prevEv.caf : '', r.prevEv ? r.prevEv.cafTime : '', r.prevEv ? r.prevEv.ph : '', r.prevEv ? (r.prevEv.exLate ? 1 : 0) : ''
+        ].join(',')).join('\n');
+        downloadBlob(header + rows, `es01_sleep_${getTodayStr()}.csv`, 'text/csv;charset=utf-8;');
+        toast('CSVを書き出しました');
+      });
+
+      document.getElementById('btn-export-json').addEventListener('click', () => {
+        downloadBlob(JSON.stringify(state, null, 2), `es01_backup_${getTodayStr()}.json`, 'application/json');
+        toast('JSONバックアップを保存しました');
+      });
+
+      document.getElementById('in-import-json').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            if (parsed && parsed.mornings && parsed.evenings && parsed.profile) {
+              state = parsed;
+              saveStore(state);
+              render();
+              toast('バックアップを復元しました');
+            } else {
+              toast('形式が正しくありません');
+            }
+          } catch (err) {
+            toast('読み込みに失敗しました');
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+
+      document.getElementById('btn-reload-demo').addEventListener('click', () => { state = demoData(); saveStore(state); render(); toast('サンプルに戻しました'); });
+      document.getElementById('btn-clear-all').addEventListener('click', () => { state.mornings = {}; state.evenings = {}; saveStore(state); render(); goView('log'); setLogTab('am'); toast('記録を初期化しました'); });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

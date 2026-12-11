@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#ECEAE3"/>
+  <rect x="44" y="44" width="424" height="424" rx="64" fill="#171817"/>
+  <circle cx="380" cy="132" r="28" fill="#EA4C1D"/>
+  <text x="96" y="348" font-family="monospace" font-weight="700" font-size="184" fill="#F5F4EF" letter-spacing="-8">ES</text>
+</svg>
