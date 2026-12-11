@@ -450,12 +450,12 @@
           <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-3">
             <p class="text-[10px] text-[#6E6D66]">平休日のズレ</p>
             <p id="tr-sjl" class="mono text-lg font-bold mt-1">--分</p>
-            <p class="text-[9px] text-[#6E6D66] mt-0.5">目安 &lt;60分</p>
+            <p id="tr-sjl-sub" class="text-[9px] text-[#6E6D66] mt-0.5">SRI -- / 目安 &lt;60分</p>
           </div>
           <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-3">
             <p class="text-[10px] text-[#6E6D66]">週末寝だめ</p>
             <p id="tr-wcs" class="mono text-lg font-bold mt-1">--分</p>
-            <p class="text-[9px] text-[#6E6D66] mt-0.5">目安 ≤+120分</p>
+            <p id="tr-wcs-sub" class="text-[9px] text-[#6E6D66] mt-0.5">負債 0分 / ≤+120分</p>
           </div>
         </div>
 
@@ -607,7 +607,7 @@
       function loadStore() { try { const r = localStorage.getItem(KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
       function saveStore(d) { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) {} }
 
-      // Date helpers (YYYY-MM-DD local)
+      // ==================== DATE & CIRCULAR TIME UTILITIES ====================
       function getTodayStr() {
         const d = new Date();
         return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -618,27 +618,171 @@
         dt.setDate(dt.getDate() - 1);
         return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
       }
+      function dayDiff(d1, d2) {
+        const a = new Date(d1 + 'T00:00:00'), b = new Date(d2 + 'T00:00:00');
+        return Math.round((b - a) / 86400000);
+      }
       function isWeekendDate(isoDate) {
         const [y, m, d] = isoDate.split('-').map(Number);
         const dow = new Date(y, m - 1, d).getDay();
         return dow === 0 || dow === 6;
       }
-      function shortDate(isoDate) {
-        return isoDate.slice(5).replace('-', '/');
-      }
+      function shortDate(isoDate) { return isoDate.slice(5).replace('-', '/'); }
 
       function toMin(t) { if (!t || !t.includes(':')) return 0; const [h, m] = t.split(':').map(Number); return h * 60 + m; }
       function toHHMM(m) { const x = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0'); }
+      // Night-centered minutes: 12:00..23:59 -> 720..1439, 00:00..11:59 -> 1440..2159
+      function nightMin(t) { const m = toMin(t); return m < 720 ? m + 1440 : m; }
       function calcTib(b, w) { let bm = toMin(b), wm = toMin(w); if (wm <= bm) wm += 1440; return wm - bm; }
       function calcMid(b, w) { let bm = toMin(b); if (bm >= 720) bm -= 1440; let wm = toMin(w); if (wm < bm) wm += 1440; return (bm + wm) / 2; }
+
+      // Circular SD in minutes (Fisher circular statistics, prevents midnight wrap distortion)
+      function circularSdMin(mins) {
+        if (mins.length < 2) return 0;
+        let sinSum = 0, cosSum = 0;
+        for (const m of mins) {
+          const rad = ((m % 1440) / 1440) * 2 * Math.PI;
+          sinSum += Math.sin(rad);
+          cosSum += Math.cos(rad);
+        }
+        const R = Math.min(1, Math.max(1e-6, Math.hypot(sinSum, cosSum) / mins.length));
+        const sdRad = Math.sqrt(-2 * Math.log(R));
+        return (sdRad / (2 * Math.PI)) * 1440;
+      }
+
+      // ==================== ROBUST STATISTICS ====================
       function avg(a) { return a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0; }
+      function median(a) {
+        if (!a.length) return 0;
+        const s = [...a].sort((x, y) => x - y);
+        const mid = Math.floor(s.length / 2);
+        return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+      }
+      function mad(a) {
+        if (a.length < 3) return 0;
+        const med = median(a);
+        return 1.4826 * median(a.map(v => Math.abs(v - med)));
+      }
       function sd(a) { if (a.length < 2) return 0; const m = avg(a); return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / a.length); }
-      function corr(x, y) {
+      function ranks(arr) {
+        const indexed = arr.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
+        const out = new Array(arr.length);
+        let i = 0;
+        while (i < indexed.length) {
+          let j = i;
+          while (j + 1 < indexed.length && indexed[j + 1].v === indexed[i].v) j++;
+          const avgRank = (i + j) / 2 + 1;
+          for (let k = i; k <= j; k++) out[indexed[k].i] = avgRank;
+          i = j + 1;
+        }
+        return out;
+      }
+      function pearson(x, y) {
         if (x.length < 4 || x.length !== y.length) return 0;
         const mx = avg(x), my = avg(y);
         let n = 0, dx = 0, dy = 0;
         for (let i = 0; i < x.length; i++) { const a = x[i] - mx, b = y[i] - my; n += a * b; dx += a * a; dy += b * b; }
-        return (dx && dy) ? n / Math.sqrt(dx * dy) : 0;
+        return (dx > 0 && dy > 0) ? n / Math.sqrt(dx * dy) : 0;
+      }
+      // Spearman rank correlation (robust to binary/ordinal behavioral inputs & skewed RT)
+      function spearman(x, y) {
+        if (x.length < 5 || x.length !== y.length) return 0;
+        return pearson(ranks(x), ranks(y));
+      }
+
+      // ==================== RESEARCH MODELS (58 PAPERS) ====================
+
+      // 1. Sleep Regularity Index (SRI: Phillips 2017 / Windred 2024 / Kalkanis 2025)
+      // 15-min epoch binary sleep-wake matching across consecutive 24h days, scaled [-100, 100]
+      function buildSleepEpochs(rec) {
+        const epochs = new Uint8Array(96); // 96 x 15-min = 24h
+        const onset = (toMin(rec.bed) + (rec.sol || 0)) % 1440;
+        const wake = toMin(rec.wake) % 1440;
+        const setRange = (startM, endM) => {
+          const s = Math.floor(startM / 15), e = Math.floor(endM / 15);
+          for (let i = s; i < e && i < 96; i++) epochs[i] = 1;
+        };
+        if (onset < wake) {
+          setRange(onset, wake);
+        } else {
+          setRange(onset, 1440);
+          setRange(0, wake);
+        }
+        return epochs;
+      }
+      function computeSRI(list) {
+        if (list.length < 2) return null;
+        let matchTotal = 0, pairCount = 0;
+        for (let i = 1; i < list.length; i++) {
+          if (dayDiff(list[i - 1].date, list[i].date) !== 1) continue;
+          const e1 = buildSleepEpochs(list[i - 1]);
+          const e2 = buildSleepEpochs(list[i]);
+          let same = 0;
+          for (let k = 0; k < 96; k++) if (e1[k] === e2[k]) same++;
+          matchTotal += same / 96;
+          pairCount++;
+        }
+        if (!pairCount) return null;
+        return Math.round(200 * (matchTotal / pairCount) - 100);
+      }
+
+      // 2. Caffeine Pharmacokinetic Residual Model (Gardiner 2025: t1/2 = 5.0h first-order decay)
+      function calcBedtimeCaffeineMg(cafMg, cafTimeStr, bedTimeStr) {
+        if (!cafMg || cafMg <= 0) return 0;
+        const cm = toMin(cafTimeStr || '15:00');
+        let bm = toMin(bedTimeStr || '23:30');
+        if (bm <= cm) bm += 1440;
+        const dtHours = Math.max(0, (bm - cm) / 60);
+        return Math.round(cafMg * Math.pow(0.5, dtHours / 5.0));
+      }
+
+      // 3. Smartphone PVT Psychometrics (Pahari 2025 + Basner & Dinges + Francis-Pester 2025)
+      function getLapseThreshold(list) {
+        const rts = list.map(x => x.rtMed || x.rt).filter(v => v > 0).sort((a, b) => a - b);
+        if (rts.length < 3) return 580; // Smartphone touch-latency default (+80ms over PC 500ms)
+        const bestHalf = rts.slice(0, Math.max(2, Math.ceil(rts.length * 0.5)));
+        return Math.max(500, Math.round(median(bestHalf) + 150));
+      }
+      function analyzePvtTrials(rts, thresh, falseStarts) {
+        const med = Math.round(median(rts));
+        const mean = Math.round(avg(rts));
+        const speeds = rts.map(r => 1000 / r); // 1/RT (s^-1), gold-standard normal-distributed PVT metric
+        const meanSpeed = Number(avg(speeds).toFixed(3));
+        const sortedSlow = [...speeds].sort((a, b) => a - b); // lowest speed = slowest RT
+        const slowN = Math.max(1, Math.ceil(sortedSlow.length * 0.10));
+        const slowest10Speed = Number(avg(sortedSlow.slice(0, slowN)).toFixed(3));
+        const half = Math.floor(speeds.length / 2);
+        const totSlope = half >= 2 ? Number((avg(speeds.slice(half)) - avg(speeds.slice(0, half))).toFixed(3)) : 0;
+        const laps = rts.filter(r => r >= thresh).length;
+        return { med, mean, meanSpeed, slowest10Speed, totSlope, laps, fs: falseStarts || 0 };
+      }
+
+      // 4. Personal Optimal Sleep Duration via Nadaraya-Watson Kernel Regression
+      // Uses effective sleep dose (70% last night + 30% trailing 3-day avg) vs PVT Response Speed (1/RT)
+      function estimateOptimalTst(list) {
+        const valid = list.filter(x => x.pvtSpeed > 0 && x.tst >= 240);
+        if (valid.length < 7) return { optMin: 450, learned: false, n: valid.length };
+
+        const candidates = [360, 390, 420, 450, 480, 510];
+        const bandwidth = 42;
+        const scored = candidates.map(T => {
+          let wSum = 0, perfSum = 0;
+          for (const row of valid) {
+            const diff = (row.effTst - T) / bandwidth;
+            const w = Math.exp(-0.5 * diff * diff);
+            // Penalize lapses & false starts directly in response-speed units
+            const perf = row.pvtSpeed - (row.lap || 0) * 0.14 - (row.fs || 0) * 0.08;
+            wSum += w;
+            perfSum += w * perf;
+          }
+          return { T, wSum, estPerf: wSum > 0.35 ? perfSum / wSum : -Infinity };
+        }).filter(c => Number.isFinite(c.estPerf));
+
+        if (!scored.length) return { optMin: 450, learned: false, n: valid.length };
+        const peakPerf = Math.max(...scored.map(s => s.estPerf));
+        // Saturation knee: shortest duration achieving >= 97% of personal peak vigilance speed
+        const knee = scored.find(s => s.estPerf >= peakPerf - 0.09) || scored[scored.length - 1];
+        return { optMin: knee.T, learned: true, n: valid.length };
       }
 
       function toast(msg) {
@@ -646,7 +790,7 @@
         document.getElementById('toast-text').textContent = msg;
         el.classList.remove('hidden');
         clearTimeout(window.__t);
-        window.__t = setTimeout(() => el.classList.add('hidden'), 2400);
+        window.__t = setTimeout(() => el.classList.add('hidden'), 2600);
       }
 
       // Proper Date-Keyed Demo Dataset (mornings[D] pairs with evenings[D-1])
@@ -667,7 +811,6 @@
           '2026-12-10': { bed: '01:00', wake: '06:30', sol: 25, waso: 12, q: 3, light: true,  rt: 315, lap: 2 },
           '2026-12-11': { bed: '00:15', wake: '06:40', sol: 16, waso: 5,  q: 4, light: true,  rt: 290, lap: 1 }
         };
-        // Evenings keyed by previous evening date (D-1) affecting morning D
         const evenings = {
           '2026-11-27': { caf: 100, cafTime: '14:00', ph: 'interactive', exLate: false },
           '2026-11-28': { caf: 200, cafTime: '16:30', ph: 'interactive', exLate: false },
@@ -698,140 +841,244 @@
       let amQ = 3;
       let pmDraft = { caf: 0, cafTime: '15:00', ph: 'none', exLate: false };
 
-      // Estimate Personal Optimal Sleep Duration from TST vs Next-Morning PVT Curve
-      function estimateOptimalTst(pairedList) {
-        const valid = pairedList.filter(x => x.rt > 0 && x.tst >= 240);
-        if (valid.length < 7) {
-          return { optMin: 450, learned: false, n: valid.length };
-        }
-        // Candidate durations (6.0h to 8.5h in 30m steps)
-        const candidates = [360, 390, 420, 450, 480, 510];
-        const bandwidth = 48; // Gaussian kernel bandwidth in minutes
-        const scored = candidates.map(T => {
-          let wSum = 0, lossSum = 0;
-          for (const row of valid) {
-            const diff = (row.tst - T) / bandwidth;
-            const w = Math.exp(-0.5 * diff * diff);
-            const loss = row.rt + (row.lap || 0) * 25;
-            wSum += w;
-            lossSum += w * loss;
-          }
-          return { T, wSum, estLoss: wSum > 0.35 ? lossSum / wSum : Infinity };
-        }).filter(c => Number.isFinite(c.estLoss));
-
-        if (!scored.length) return { optMin: 450, learned: false, n: valid.length };
-
-        const minLoss = Math.min(...scored.map(s => s.estLoss));
-        // Smallest duration that achieves within +10ms of the personal PVT floor (saturation knee)
-        const knee = scored.find(s => s.estLoss <= minLoss + 10) || scored[0];
-        return { optMin: knee.T, learned: true, n: valid.length };
-      }
-
+      // ==================== CORE RESEARCH ENGINE ====================
       function compute() {
         const dates = Object.keys(state.mornings).sort();
         const list = dates.map(d => {
           const m = state.mornings[d];
           const prevKey = prevDateStr(d);
-          const ev = state.evenings[prevKey] || null; // Strictly paired D-1 evening -> D morning
+          const ev = state.evenings[prevKey] || null;
           const tib = calcTib(m.bed, m.wake);
           const tst = Math.max(60, tib - (m.sol || 0) - (m.waso || 0));
           const se = tib ? Math.min(100, Math.round((tst / tib) * 100)) : 85;
           const mid = calcMid(m.bed, m.wake);
+          const rtRep = m.rtMed || m.rt || 0;
+          const pvtSpeed = m.pvtSpeed || (rtRep > 0 ? Number((1000 / rtRep).toFixed(3)) : 0);
+          const cafRes = ev ? calcBedtimeCaffeineMg(ev.caf, ev.cafTime, m.bed) : 0;
           return {
-            date: d,
-            short: shortDate(d),
-            wk: isWeekendDate(d),
+            date: d, short: shortDate(d), wk: isWeekendDate(d),
             ...m,
+            rtRep, pvtSpeed,
+            slowest10Speed: m.slowest10Speed || (pvtSpeed ? Number((pvtSpeed * 0.85).toFixed(3)) : 0),
+            fs: m.fs || 0,
+            totSlope: m.totSlope || 0,
             tib, tst, se, mid,
-            prevEv: ev
+            prevEv: ev,
+            cafRes
           };
         });
 
+        // Compute effective TST (70% current night + 30% trailing 3-day average) for dose-response stability
+        for (let i = 0; i < list.length; i++) {
+          const win = list.slice(Math.max(0, i - 2), i + 1).map(x => x.tst);
+          list[i].effTst = 0.70 * list[i].tst + 0.30 * avg(win);
+        }
+
+        // 1. Personal Optimal Sleep Duration
+        const opt = estimateOptimalTst(list);
+
+        // 2. Two-Timescale Allostatic Sleep Debt Model (Fast Process-S + Slow A1AR/Allostatic Debt)
+        // Koa (2024), Lange (2026), Wang (2026): 1 night recovery clears fast debt partially, slow debt lags
+        let fastDebt = 0, slowDebt = 0, allNighterCooldown = 0;
+        for (const row of list) {
+          fastDebt *= 0.65;
+          slowDebt *= 0.88;
+          if (allNighterCooldown > 0) allNighterCooldown--;
+
+          const deficit = opt.optMin - row.tst;
+          if (row.tst < 240) allNighterCooldown = 2; // Acute deprivation / glymphatic recovery guard (Wang 2026)
+
+          if (deficit > 0) {
+            fastDebt += deficit * 0.70;
+            slowDebt += deficit * 0.45;
+          } else {
+            const surplus = -deficit;
+            fastDebt = Math.max(0, fastDebt - Math.min(surplus * 0.75, 90));
+            slowDebt = Math.max(0, slowDebt - Math.min(surplus * 0.30, 45));
+          }
+          row.fastDebt = Math.round(fastDebt);
+          row.slowDebt = Math.round(slowDebt);
+          row.rollingDebt = Math.round(fastDebt + slowDebt);
+        }
+
         const recent14 = list.slice(-14);
         const r7 = list.slice(-7);
+        const r4 = list.slice(-4);
         const avgTst7 = avg(r7.map(x => x.tst));
         const avgSe7 = avg(r7.map(x => x.se));
-        const avgSol7 = avg(r7.map(x => x.sol));
+        const avgSolWaso7 = avg(r7.map(x => (x.sol || 0) + (x.waso || 0)));
+
+        // 3. Circadian Regularity Metrics: SRI (Windred 2024), SJL, WCS, 4-Day Circular Bedtime SD (Sakal 2025)
+        const sri = computeSRI(recent14);
+        const bedSd4 = r4.length >= 3 ? circularSdMin(r4.map(x => toMin(x.bed))) : 0;
 
         const wkdays = recent14.filter(x => !x.wk);
         const wkends = recent14.filter(x => x.wk);
         const sjl = (wkdays.length && wkends.length) ? Math.abs(avg(wkends.map(x => x.mid)) - avg(wkdays.map(x => x.mid))) : 0;
         const wcs = (wkdays.length && wkends.length) ? (avg(wkends.map(x => x.tst)) - avg(wkdays.map(x => x.tst))) : 0;
 
-        const rts = recent14.filter(x => x.rt > 0).map(x => x.rt);
-        const rtMean = avg(rts);
-        const rtSd = Math.max(12, sd(rts));
+        // 4. Composite PVT Vigilance Z-score (based on 1/RT Response Speed + MAD, positive z = impaired)
+        const speeds = recent14.filter(x => x.pvtSpeed > 0).map(x => x.pvtSpeed);
+        const speedMed = median(speeds);
+        const speedSpread = Math.max(0.18, mad(speeds) || sd(speeds));
         const latest = list[list.length - 1];
-        const z = (latest && latest.rt) ? (latest.rt - rtMean) / rtSd : 0;
-
-        // 1. Personal Optimal Sleep Duration from TST-PVT curve
-        const opt = estimateOptimalTst(list);
-
-        // Sleep window anchored to personal optimal duration + SE sleep-restriction guard
-        const targetWakeMin = toMin(state.profile.targetWake);
-        let targetDur = opt.optMin;
-        if (avgSe7 > 0 && avgSe7 < 85 && avgSol7 > 25) {
-          targetDur = Math.max(360, opt.optMin - 30); // Sleep efficiency consolidation
-        }
-        const recBed = toHHMM(targetWakeMin - targetDur);
-
-        // 2. Strictly Paired Prev-Night -> Next-Morning N-of-1 Correlation
-        const paired = list.filter(x => x.prevEv !== null);
-        const factors = [
-          {
-            label: '午後〜夕方の高用量カフェイン',
-            r: corr(
-              paired.map(x => {
-                const late = x.prevEv.caf >= 200 && toMin(x.prevEv.cafTime) >= 720;
-                return x.prevEv.caf + (late ? 150 : 0);
-              }),
-              paired.map(x => (x.rt || rtMean) + x.sol * 2)
-            ),
-            focus: '14:00以降のカフェインを止める',
-            reason: '前夜の摂取と翌朝PVTの相関上、最も反応速度を落としている要因です。'
-          },
-          {
-            label: 'ベッド内でのSNS・ゲーム',
-            r: corr(
-              paired.map(x => x.prevEv.ph === 'interactive' ? 2 : x.prevEv.ph === 'passive' ? 1 : 0),
-              paired.map(x => x.sol * 2.5 + (opt.optMin - x.tst) * 0.5)
-            ),
-            focus: '就寝30分前にスマホを机で充電する',
-            reason: '前夜のベッド内操作がある翌朝ほど入眠遅延と睡眠短縮が起きています。'
-          },
-          {
-            label: '就寝4時間以内のきつい運動',
-            r: corr(
-              paired.map(x => x.prevEv.exLate ? 1 : 0),
-              paired.map(x => x.sol + (100 - x.se) * 2)
-            ),
-            focus: 'きつい運動は就寝4時間前までに終える',
-            reason: '遅い時間の高負荷運動が翌朝の睡眠効率を落としています。'
-          }
-        ].sort((a, b) => b.r - a.r);
-
-        // Single Priority Focus
-        let focus = { title: '起床後30分以内に屋外光を浴びる', reason: '体内時計を固定し、夜の寝つきを安定させます。' };
-        if (latest && (latest.tst < opt.optMin - 60 || z >= 0.8)) {
-          focus = { title: '今日13〜15時に25分だけ仮眠する', reason: `あなたの最適時間（${(opt.optMin / 60).toFixed(1)}h）より不足しています。60分以内なら夜の睡眠を邪魔しません。` };
-        } else if (paired.length >= 5 && factors[0] && factors[0].r >= 0.3) {
-          focus = { title: factors[0].focus, reason: factors[0].reason };
-        } else if (wcs > 120 || sjl >= 60) {
-          focus = { title: '週末の寝だめは「+2時間以内」で止める', reason: `現在ズレが${Math.round(sjl)}分あります。休日の遅起きが月曜の集中を下げます。` };
-        }
-
-        // Consistent Single Status
-        let status = '良好', led = 'led-green';
-        if (!latest) { status = '未記録'; led = 'led-off'; }
-        else if (z >= 0.8 || latest.lap >= 2) { status = 'ミス注意'; led = 'led-orange'; }
-        else if (latest.tst < opt.optMin - 60) { status = '睡眠不足'; led = 'led-orange'; }
-        else if (sjl >= 60 || wcs > 120) { status = 'リズム乱れ'; led = 'led-orange'; }
+        const zSpeed = (latest && latest.pvtSpeed) ? (speedMed - latest.pvtSpeed) / speedSpread : 0;
+        const zLapsePenalty = latest ? ((latest.lap || 0) >= 2 ? 0.5 : 0) + ((latest.fs || 0) >= 2 ? 0.25 : 0) : 0;
+        const z = zSpeed + zLapsePenalty;
+        const lapseThresh = getLapseThreshold(list);
 
         const todayDt = new Date(getTodayStr() + 'T00:00:00');
         const examDt = new Date(state.profile.examDate + 'T00:00:00');
         const days = Math.max(0, Math.ceil((examDt - todayDt) / 86400000));
+        const examTaper = days > 0 && days <= 14;
 
-        return { list, recent14, latest, avgTst7, avgSe7, sjl, wcs, rtMean, rtSd, z, opt, recBed, paired, factors, focus, status, led, days };
+        // 5. dCBT-I Sleep Window & Chronotype-Protected Phase Advance (Furukawa 2024 / Simon 2026 / Wescott 2026)
+        const targetWakeMin = toMin(state.profile.targetWake);
+        let targetDur = opt.optMin;
+        const totalDebt = latest ? latest.rollingDebt : 0;
+        if (!examTaper && avgSe7 > 0 && avgSe7 < 85 && avgSolWaso7 >= 30 && totalDebt < 90) {
+          // Safe SRT consolidation (hard floor 360 min = 6.0h)
+          targetDur = Math.max(360, opt.optMin - 30);
+        } else if (avgSe7 >= 90 && (totalDebt >= 90 || z >= 0.8)) {
+          // Titrate up +15 min when SE is high and sleep need/debt persists
+          targetDur = Math.min(540, opt.optMin + 15);
+        }
+
+        const idealBedMin = nightMin(toHHMM(targetWakeMin - targetDur));
+        let recBedMin = idealBedMin;
+        let gradualStep = false;
+        if (state.profile.chronotype === 'evening' && r7.length >= 3) {
+          const medBedMin = median(r7.map(x => nightMin(x.bed)));
+          if (medBedMin - idealBedMin > 25) {
+            recBedMin = Math.max(idealBedMin, medBedMin - 20);
+            gradualStep = true;
+          }
+        }
+        const recBed = toHHMM(recBedMin);
+
+        // 6. N-of-1 Personal Bottleneck Attribution (Spearman rank correlation across 5 evidence factors)
+        const paired = list.filter(x => x.prevEv !== null);
+        // Composite next-morning impairment outcome (higher = worse vigilance/sleep onset)
+        const outcome = paired.map(x => (x.pvtSpeed ? (speedMed - x.pvtSpeed) * 100 : 0) + (x.lap || 0) * 18 + (x.sol || 0) * 1.4);
+        const factors = [
+          {
+            label: '就寝時の残留カフェイン',
+            r: spearman(paired.map(x => x.cafRes), outcome),
+            focus: '就寝時の残留カフェインを50mg未満に抑える（14時以降オフ）',
+            reason: '半減期5時間換算で就寝時にカフェインが残る夜ほど、翌朝の反応速度（1/RT）と入眠が悪化しています。'
+          },
+          {
+            label: 'ベッド内でのSNS・ゲーム',
+            r: spearman(paired.map(x => x.prevEv.ph === 'interactive' ? 2 : x.prevEv.ph === 'passive' ? 1 : 0), outcome),
+            focus: '就寝30分前にスマホを机で充電する',
+            reason: '前夜の双方向スクリーン操作がある翌朝ほど、入眠潜時と睡眠短縮が強く出ています。'
+          },
+          {
+            label: '就寝4時間以内のきつい運動',
+            r: spearman(paired.map(x => x.prevEv.exLate ? 1 : 0), paired.map(x => (x.sol || 0) + (100 - x.se) * 2)),
+            focus: '高負荷運動は就寝4時間前までに終える',
+            reason: '遅い時間の運動が深部体温と自律神経の低下を遅らせ、睡眠効率を削っています。'
+          },
+          {
+            label: '朝の屋外光の不足',
+            r: spearman(paired.map(x => x.light ? 0 : 1), outcome),
+            focus: '起床後30分以内に屋外光を浴びる',
+            reason: '朝の採光がない日ほど概日位相が後ろにズレ、翌朝の覚醒度が落ちています。'
+          },
+          {
+            label: '就寝時刻の不規則さ（ズレ）',
+            r: spearman(paired.map((x, idx) => idx > 0 ? Math.abs(nightMin(x.bed) - nightMin(paired[idx - 1].bed)) : 0), outcome),
+            focus: '就寝時刻のブレを前後30分以内に収める',
+            reason: '前日からの就寝時刻シフトが大きいほど、翌朝の睡眠効率とPVTが不安定になっています。'
+          }
+        ].sort((a, b) => b.r - a.r);
+
+        // 7. 4-Phenotype Clinical Triage (Pejovic 2026 / Carpi 2025 / Shaif 2026 / Dama 2025)
+        let phenotype = 'stable';
+        if (latest) {
+          const shortObj = latest.tst < opt.optMin - 45;
+          const poorSubj = latest.q <= 2 || (latest.sol || 0) >= 25 || (latest.waso || 0) >= 25;
+          const pvtDrop = z >= 0.8 || (latest.lap || 0) >= 2;
+          if (shortObj && poorSubj) phenotype = 'ISSD';
+          else if (!poorSubj && pvtDrop) phenotype = 'daytime_dominant';
+          else if (!shortObj && poorSubj && !pvtDrop) phenotype = 'cognitive_arousal';
+          else if (sjl >= 120 && state.profile.chronotype === 'evening') phenotype = 'dswpd_risk';
+          else if (shortObj) phenotype = 'short_sleep';
+        }
+
+        // 8. Single Priority Focus & Status (Strictly Evidence-Ordered)
+        let focus = examTaper
+          ? {
+              title: '起床時刻を本番固定・寝室24℃未満・騒音は耳栓',
+              reason: `本番まで${days}日。徹夜厳禁で概日時計を固定します（ホテル等はピンクノイズより耳栓がREMを守ります）。`
+            }
+          : {
+              title: '起床後30分以内に屋外光・寝室24℃未満を保つ',
+              reason: '体内時計の固定と夜間HRVの維持を両立します（入浴は高温長湯を避けると睡眠効率が上がります）。'
+            };
+        let status = '良好', led = 'led-green';
+
+        if (!latest) {
+          status = '未記録'; led = 'led-off';
+        } else if (allNighterCooldown > 0) {
+          status = '徹夜回復中'; led = 'led-orange';
+          focus = {
+            title: '今夜も最適時間＋30分を確保（2晩かけて戻す）',
+            reason: '極端な短時間睡眠・徹夜の脳クリアランス低下は1晩の回復睡眠では完全に戻りません。'
+          };
+        } else if (phenotype === 'daytime_dominant') {
+          status = '隠れ眠気'; led = 'led-orange';
+          focus = {
+            title: '13〜15時に25分仮眠＋起きて30分は暗記系',
+            reason: '主観的には眠れていますが客観PVT（1/RT）が低下しています。仮眠直後30分は睡眠慣性のため低負荷作業を挟みます。'
+          };
+        } else if (z >= 0.8 || (latest.lap || 0) >= 2) {
+          status = 'ミス注意'; led = 'led-orange';
+          focus = {
+            title: '13〜15時に25分仮眠＋起きて30分は暗記系',
+            reason: `反応速度が個人基準より低下しています。見直し回数を増やし、仮眠後30分は計算・模試を避けて慣性を抜きます。`
+          };
+        } else if (latest.tst < opt.optMin - 60 || totalDebt >= 110) {
+          status = totalDebt >= 110 && latest.tst >= opt.optMin - 45 ? '累積負債' : '睡眠不足';
+          led = 'led-orange';
+          focus = totalDebt >= 110
+            ? {
+                title: '今夜も最適時間＋15分確保（1晩では抜けない）',
+                reason: `遅い負債（A1AR相当）を含め約${totalDebt}分の累積負債が残存中。1日の寝だめでは学習効率が戻り切りません。`
+              }
+            : {
+                title: '今日13〜15時に25分だけ仮眠する',
+                reason: `最適時間（${(opt.optMin / 60).toFixed(1)}h）より不足しています。仮眠後は30分あけて重い演習へ。`
+              };
+        } else if (phenotype === 'cognitive_arousal') {
+          status = '認知過覚醒'; led = 'led-orange';
+          focus = {
+            title: '就寝60分前で難問・採点を切り上げる',
+            reason: '睡眠時間は足りていますが頭脳の興奮・反芻が寝つきを邪魔しています。紙に1行メモして思考を閉じてください。'
+          };
+        } else if ((sri !== null && sri < 65) || sjl >= 60 || wcs > 120 || bedSd4 >= 45) {
+          status = 'リズム乱れ'; led = 'led-orange';
+          focus = state.profile.chronotype === 'evening'
+            ? {
+                title: gradualStep ? '今夜は20分だけ前倒し＋2h前から減光' : '起床時刻を固定し、就寝2h前から減光する',
+                reason: sjl >= 120
+                  ? `平休日ズレ${Math.round(sjl)}分（SRI ${sri ?? '--'}）。極端な後退は無理に早寝せず、朝固定＋夜間減光で段階調整します。`
+                  : `夜型は就床延長だけだと起床も遅れます（SRI ${sri ?? '--'}）。朝固定と就寝2h前の光遮断が有効です。`
+              }
+            : {
+                title: '直近4日間の就寝時刻のブレを抑える',
+                reason: `SRI ${sri ?? '--'}・直近4日ブレ±${Math.round(bedSd4)}分。週末の寝だめは+2h以内が上限です。`
+              };
+        } else if (paired.length >= 5 && factors[0] && factors[0].r >= 0.30) {
+          focus = { title: factors[0].focus, reason: factors[0].reason };
+        }
+
+        return {
+          list, recent14, latest, avgTst7, avgSe7, sri, sjl, wcs,
+          speedMed, speedSpread, z, lapseThresh,
+          opt, recBed, totalDebt, bedSd4, phenotype, gradualStep, examTaper,
+          paired, factors, focus, status, led, days
+        };
       }
 
       let chart = null;
@@ -860,14 +1107,14 @@
           pvtL.className = `mono font-bold ${c.z >= 0.8 ? 'text-[#EA4C1D]' : 'text-[#4ADE80]'}`;
         } else {
           subM.textContent = c.opt.learned ? `個人最適 ${(c.opt.optMin / 60).toFixed(1)}h` : `暫定 ${(c.opt.optMin / 60).toFixed(1)}h`;
-          if (!c.latest || !c.latest.rt) {
+          if (!c.latest || !c.latest.rtRep) {
             pvtL.textContent = '未計測';
             pvtL.className = 'mono font-bold text-[#8E9490]';
-          } else if (c.z >= 0.8 || c.latest.lap >= 2) {
-            pvtL.textContent = `低下 (${c.latest.rt}ms)`;
+          } else if (c.z >= 0.8 || (c.latest.lap || 0) >= 2) {
+            pvtL.textContent = `低下 (${Math.round(c.latest.rtRep)}ms)`;
             pvtL.className = 'mono font-bold text-[#EA4C1D]';
           } else {
-            pvtL.textContent = `基準内 (${c.latest.rt}ms)`;
+            pvtL.textContent = `基準内 (${Math.round(c.latest.rtRep)}ms)`;
             pvtL.className = 'mono font-bold text-[#4ADE80]';
           }
         }
@@ -881,18 +1128,20 @@
 
         const sjlEl = document.getElementById('tr-sjl');
         sjlEl.textContent = `${Math.round(c.sjl)}分`;
-        sjlEl.className = `mono text-lg font-bold mt-1 ${c.sjl >= 60 ? 'text-[#EA4C1D]' : 'text-[#1C7C47]'}`;
+        sjlEl.className = `mono text-lg font-bold mt-1 ${(c.sjl >= 60 || (c.sri !== null && c.sri < 65)) ? 'text-[#EA4C1D]' : 'text-[#1C7C47]'}`;
+        document.getElementById('tr-sjl-sub').textContent = `SRI ${c.sri !== null ? c.sri : '--'} / 目安 <60分`;
 
         const wcsEl = document.getElementById('tr-wcs');
         wcsEl.textContent = `${c.wcs >= 0 ? '+' : ''}${Math.round(c.wcs)}分`;
-        wcsEl.className = `mono text-lg font-bold mt-1 ${c.wcs > 120 ? 'text-[#EA4C1D]' : 'text-[#1C7C47]'}`;
+        wcsEl.className = `mono text-lg font-bold mt-1 ${(c.wcs > 120 || c.totalDebt >= 110) ? 'text-[#EA4C1D]' : 'text-[#1C7C47]'}`;
+        document.getElementById('tr-wcs-sub').textContent = `負債 ${c.totalDebt}分 / ≤+120分`;
 
         document.getElementById('tr-pair-count').textContent = `前夜ペア ${c.paired.length}組`;
         if (c.paired.length < 5) {
           document.getElementById('tr-top-factor').textContent = `ペア収集中（あと${5 - c.paired.length}組）`;
           document.getElementById('tr-top-action').textContent = '前夜の記録と翌朝PVTが5組揃うと、固有の弱点を特定します。';
         } else {
-          document.getElementById('tr-top-factor').textContent = `${c.factors[0].label}（r=${c.factors[0].r.toFixed(2)}）`;
+          document.getElementById('tr-top-factor').textContent = `${c.factors[0].label}（ρ=${c.factors[0].r.toFixed(2)}）`;
           document.getElementById('tr-top-action').textContent = c.factors[0].focus;
         }
 
@@ -917,7 +1166,7 @@
               },
               {
                 label: '反応(ms)',
-                data: list.map(x => x.rt || null),
+                data: list.map(x => x.rtRep || null),
                 type: 'line',
                 borderColor: '#EA4C1D',
                 backgroundColor: '#EA4C1D',
@@ -935,7 +1184,7 @@
             scales: {
               x: { ticks: { color: '#6E6D66', font: { family: 'IBM Plex Mono', size: 9 } }, grid: { display: false } },
               y: { position: 'left', min: 4, max: 10, ticks: { color: '#171817', font: { family: 'IBM Plex Mono', size: 9 } }, grid: { color: 'rgba(23,24,23,0.08)' } },
-              y1: { position: 'right', min: 220, max: 380, ticks: { color: '#EA4C1D', font: { family: 'IBM Plex Mono', size: 9 } }, grid: { display: false } }
+              y1: { position: 'right', min: 220, max: 420, ticks: { color: '#EA4C1D', font: { family: 'IBM Plex Mono', size: 9 } }, grid: { display: false } }
             }
           }
         });
@@ -970,16 +1219,11 @@
       document.getElementById('btn-mask-toggle').addEventListener('click', () => {
         state.maskMode = !state.maskMode;
         saveStore(state);
-        if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js').catch(() => {});
-        });
-      }
-      render();
+        render();
         toast(state.maskMode ? '数値非表示をオンにしました' : '数値表示に戻しました');
       });
 
-      // AM Form (Saves under today's YYYY-MM-DD key)
+      // AM Form
       document.querySelectorAll('.q-btn').forEach(b => {
         b.addEventListener('click', () => {
           amQ = Number(b.dataset.q);
@@ -993,22 +1237,21 @@
         const todayStr = getTodayStr();
         const prev = state.mornings[todayStr] || { rt: 0, lap: 0 };
         state.mornings[todayStr] = {
+          ...prev,
           bed: document.getElementById('in-bed').value || '00:15',
           wake: document.getElementById('in-wake').value || '06:40',
           sol: Math.max(0, Number(document.getElementById('in-sol').value) || 0),
           waso: Math.max(0, Number(document.getElementById('in-waso').value) || 0),
           q: amQ,
-          light: document.getElementById('in-light').checked,
-          rt: prev.rt,
-          lap: prev.lap
+          light: document.getElementById('in-light').checked
         };
         saveStore(state);
         render();
         toast(`${todayStr} の朝ログを保存しました`);
       });
 
-      // PVT Engine
-      const pvt = { max: 8, phase: 'idle', n: 0, goAt: 0, tid: null, rts: [], laps: 0 };
+      // PVT Engine (Research-grade: pointerdown, rAF stimulus sync, 1/RT, Slowest 10%, False Starts, ToT slope)
+      const pvt = { max: 8, phase: 'idle', n: 0, goAt: 0, tid: null, rts: [], fs: 0, thresh: 580 };
       const pad = document.getElementById('pvt-pad');
       const pTitle = document.getElementById('pvt-title');
       const pSub = document.getElementById('pvt-sub');
@@ -1025,7 +1268,8 @@
 
       function resetPvt() {
         clearTimeout(pvt.tid);
-        pvt.phase = 'idle'; pvt.n = 0; pvt.rts = []; pvt.laps = 0;
+        pvt.phase = 'idle'; pvt.n = 0; pvt.rts = []; pvt.fs = 0;
+        pvt.thresh = compute().lapseThresh;
         pad.style.backgroundColor = '#151716';
         pTitle.textContent = '押して開始'; pTitle.style.color = '#FFFFFF';
         pSub.textContent = 'オレンジに点灯したら即タップ'; pSub.style.color = '#8E9490';
@@ -1041,16 +1285,20 @@
         pTitle.textContent = '待機中…'; pTitle.style.color = '#8E9490';
         pSub.textContent = '点灯まで待つ'; pSub.style.color = '#5C615E';
         clearTimeout(pvt.tid);
+        // Research ISI: 1.5s - 4.0s uniform random interval (mobile 2-3 min PVT standard)
         pvt.tid = setTimeout(() => {
-          pvt.phase = 'go';
-          pvt.goAt = performance.now();
-          pad.style.backgroundColor = '#EA4C1D';
-          pTitle.textContent = '今タップ'; pTitle.style.color = '#FFFFFF';
-          pSub.textContent = 'TAP'; pSub.style.color = '#FFE5DC';
-        }, 1300 + Math.random() * 2400);
+          requestAnimationFrame(() => {
+            pvt.phase = 'go';
+            pvt.goAt = performance.now();
+            pad.style.backgroundColor = '#EA4C1D';
+            pTitle.textContent = '今タップ'; pTitle.style.color = '#FFFFFF';
+            pSub.textContent = 'TAP'; pSub.style.color = '#FFE5DC';
+          });
+        }, 1500 + Math.random() * 2500);
       }
 
-      pad.addEventListener('click', () => {
+      pad.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
         if (pvt.phase === 'idle' || pvt.phase === 'done') {
           resetPvt();
           document.getElementById('btn-pvt-reset').classList.remove('hidden');
@@ -1058,50 +1306,60 @@
           return;
         }
         if (pvt.phase === 'wait') {
+          pvt.fs++;
           pad.style.backgroundColor = '#3A1914';
           pTitle.textContent = 'フライング'; pTitle.style.color = '#EA4C1D';
-          pSub.textContent = 'もう一度待機します';
+          pSub.textContent = `早押し記録（${pvt.fs}回）・再待機`;
           clearTimeout(pvt.tid);
           pvt.tid = setTimeout(nextTrial, 800);
           return;
         }
         if (pvt.phase === 'go') {
           const rt = Math.round(performance.now() - pvt.goAt);
-          if (rt < 120) return;
+          if (rt < 100) {
+            pvt.fs++;
+            return;
+          }
           pvt.rts.push(rt);
-          if (rt >= 500) pvt.laps++;
           pvt.n++;
           document.getElementById('pvt-count').textContent = `${pvt.n} / ${pvt.max}`;
           document.getElementById('pvt-last').textContent = `${rt} ms`;
           if (pvt.n >= pvt.max) {
             pvt.phase = 'done';
-            const m = Math.round(avg(pvt.rts));
+            const res = analyzePvtTrials(pvt.rts, pvt.thresh, pvt.fs);
             pad.style.backgroundColor = '#151716';
-            pTitle.textContent = `${m} ms`; pTitle.style.color = '#4ADE80';
+            pTitle.textContent = `${res.med} ms`; pTitle.style.color = '#4ADE80';
             pSub.textContent = '完了（もう一度押すと再計測）';
 
             const todayStr = getTodayStr();
-            if (!state.mornings[todayStr]) {
-              state.mornings[todayStr] = {
-                bed: document.getElementById('in-bed').value || '00:15',
-                wake: document.getElementById('in-wake').value || '06:40',
-                sol: Number(document.getElementById('in-sol').value) || 15,
-                waso: Number(document.getElementById('in-waso').value) || 5,
-                q: amQ,
-                light: document.getElementById('in-light').checked,
-                rt: m,
-                lap: pvt.laps
-              };
-            } else {
-              state.mornings[todayStr].rt = m;
-              state.mornings[todayStr].lap = pvt.laps;
-            }
+            const base = state.mornings[todayStr] || {
+              bed: document.getElementById('in-bed').value || '00:15',
+              wake: document.getElementById('in-wake').value || '06:40',
+              sol: Number(document.getElementById('in-sol').value) || 15,
+              waso: Number(document.getElementById('in-waso').value) || 5,
+              q: amQ,
+              light: document.getElementById('in-light').checked
+            };
+            state.mornings[todayStr] = {
+              ...base,
+              rt: res.med,
+              rtMed: res.med,
+              rtMean: res.mean,
+              pvtSpeed: res.meanSpeed,
+              slowest10Speed: res.slowest10Speed,
+              totSlope: res.totSlope,
+              lap: res.laps,
+              fs: res.fs,
+              lapThresh: pvt.thresh
+            };
             saveStore(state);
             const c = compute();
-            const bad = (c.z >= 0.8 || pvt.laps >= 2);
+            const bad = (c.z >= 0.8 || res.laps >= 2);
             document.getElementById('pvt-done').classList.remove('hidden');
-            document.getElementById('pvt-done-rt').textContent = `平均 ${m} ms（ラプス ${pvt.laps}回）`;
-            document.getElementById('pvt-done-msg').textContent = bad ? '注意力が低下気味。見直しを増やし昼に25分仮眠を。' : '基準内。集中力は安定しています。';
+            document.getElementById('pvt-done-rt').textContent = `中央 ${res.med} ms（ラプス ${res.laps} / 早押し ${res.fs}）`;
+            document.getElementById('pvt-done-msg').textContent = bad
+              ? `1/RT ${res.meanSpeed}s⁻¹（閾値${pvt.thresh}ms）。見直しを増やし昼25分仮眠＋30分は暗記系を。`
+              : `1/RT ${res.meanSpeed}s⁻¹（閾値${pvt.thresh}ms）。集中力は基準内で安定しています。`;
             const b = document.getElementById('pvt-done-badge');
             b.textContent = bad ? 'ミス注意' : '良好';
             b.className = `mono text-[10px] font-bold px-2 py-1 rounded-[2px] text-white ${bad ? 'bg-[#EA4C1D]' : 'bg-[#1C7C47]'}`;
@@ -1112,20 +1370,19 @@
         }
       });
 
-      // PM Form (Saves under today's YYYY-MM-DD evening key -> auto-pairs with tomorrow's morning)
+      // PM Form with Exact Pharmacokinetic Bedtime Residual Warning (Gardiner 2025)
       function checkPmWarnings() {
         document.getElementById('pm-caf-val').textContent = `${pmDraft.caf} mg`;
         document.getElementById('pm-caf-time-wrap').classList.toggle('hidden', pmDraft.caf === 0);
         const w = document.getElementById('pm-caf-warn');
-        const cm = toMin(pmDraft.cafTime);
-        const bm = toMin(compute().recBed);
-        const dh = ((bm <= cm ? bm + 1440 : bm) - cm) / 60;
-        if (pmDraft.caf >= 200 && dh < 12) {
+        const recBed = compute().recBed;
+        const resMg = calcBedtimeCaffeineMg(pmDraft.caf, pmDraft.cafTime, recBed);
+        if (resMg >= 100) {
           w.classList.remove('hidden');
-          w.textContent = `就寝${dh.toFixed(1)}時間前の高用量摂取です。自覚なしで深い睡眠が削れます。`;
-        } else if (pmDraft.caf >= 100 && dh < 4) {
+          w.textContent = `就寝（${recBed}）時点で推定 ${resMg}mg 残留。入眠遅延と深い睡眠削減が強く出ます。`;
+        } else if (resMg >= 50) {
           w.classList.remove('hidden');
-          w.textContent = `就寝4時間以内です。これ以降のカフェインは止めましょう。`;
+          w.textContent = `就寝（${recBed}）時点で推定 ${resMg}mg 残留。自覚なしでN3（深睡眠）が削れる水準です。`;
         } else {
           w.classList.add('hidden');
         }
@@ -1151,7 +1408,7 @@
           const w = document.getElementById('pm-ph-warn');
           if (pmDraft.ph === 'interactive') {
             w.classList.remove('hidden');
-            w.textContent = 'ベッド内のSNS・ゲームは入眠を最も遅らせます。';
+            w.textContent = 'ベッド内のSNS・ゲームは認知覚醒を上げ入眠を最も遅らせます。';
           } else {
             w.classList.add('hidden');
           }
@@ -1195,7 +1452,7 @@
       });
       document.getElementById('btn-lock-cbti').addEventListener('click', openCbti);
 
-      // Power Nap
+      // Power Nap (Boukhris 2026 30-min Sleep Inertia Guard)
       let napSec = 1500, napTid = null;
       function drawNap() {
         document.getElementById('nap-clock').textContent = String(Math.floor(napSec / 60)).padStart(2, '0') + ':' + String(napSec % 60).padStart(2, '0');
@@ -1223,17 +1480,21 @@
         document.getElementById('nap-state').textContent = '計測中';
         napTid = setInterval(() => {
           napSec--; drawNap();
-          if (napSec <= 0) { clearInterval(napTid); napTid = null; beep(); document.getElementById('nap-state').textContent = '終了・光を浴びる'; toast('仮眠終了'); }
+          if (napSec <= 0) {
+            clearInterval(napTid); napTid = null; beep();
+            document.getElementById('nap-state').textContent = '終了・30分は暗記系で慣性を抜く';
+            toast('仮眠終了（30分は暗記・単語など低負荷作業から）');
+          }
         }, 1000);
       });
       document.getElementById('btn-nap-reset').addEventListener('click', () => { clearInterval(napTid); napTid = null; napSec = 1500; drawNap(); document.getElementById('nap-state').textContent = '待機中'; });
 
-      // CBT-I 3-Min
+      // CBT-I 3-Min (Stimulus Control + Cognitive Arousal Cutoff + Noise/Env Guard)
       const cbti = {
         s: { t: '今の状態を選んでください。', o: [{ l: '20分以上眠れない', n: 'a' }, { l: '「明日ヤバい」と焦る', n: 'b' }, { l: '頭が冴えて止まらない', n: 'c' }] },
-        a: { t: '一度布団を出て、暗い部屋で単調な本を読み、眠気が来てから戻ってください。時計は見ないこと。', o: [{ l: '布団を出る', n: 'x' }, { l: '焦りも抑えたい', n: 'b' }] },
-        b: { t: '1晩の睡眠不足では、記憶再生や処理速度は落ちません。落ちるのは単純な注意だけなので、明日の見直しを1回増やせば対応できます。', o: [{ l: '力を抜いて閉じる', n: 'x' }] },
-        c: { t: '無理に眠ろうとすると逆効果です。「今は目が冴えている」と受け入れ、吐く息を吸う息より2秒だけ長くして目を閉じてください。', o: [{ l: 'スマホを伏せる', n: 'x' }] },
+        a: { t: '一度布団を出て、暗い部屋で単調な本を読み、眠気が来てから戻ってください。時計は見ないこと（騒音が気になるならピンクノイズより耳栓を優先）。', o: [{ l: '布団を出る', n: 'x' }, { l: '焦りも抑えたい', n: 'b' }] },
+        b: { t: '1晩の睡眠不足では、記憶再生や処理速度は大きく崩れません。落ちるのは単純な注意だけなので、明日の見直しを1回増やせば対応できます。', o: [{ l: '力を抜いて閉じる', n: 'x' }] },
+        c: { t: '不眠の主因は心拍ではなく「思考の反芻」です。明日のタスクや反省を紙に1行だけ書いて閉じ、吐く息を2秒だけ長くして目を閉じてください。', o: [{ l: 'スマホを伏せる', n: 'x' }] },
         x: { t: 'スマホを机に置いて画面を伏せましょう。', o: [{ l: '閉じる', n: 'close' }] }
       };
       function openCbti() { document.getElementById('modal-cbti').classList.remove('hidden'); document.getElementById('cbti-body').innerHTML = ''; stepCbti('s'); }
@@ -1275,7 +1536,7 @@
         toast('設定を反映しました');
       });
 
-      // Export / Import / Reset
+      // Research-Grade CSV & JSON Export / Import
       function downloadBlob(content, filename, mime) {
         const blob = new Blob([content], { type: mime });
         const url = URL.createObjectURL(blob);
@@ -1290,13 +1551,16 @@
 
       document.getElementById('btn-export-csv').addEventListener('click', () => {
         const c = compute();
-        const header = 'date,bed,wake,tst_min,se_pct,sol_min,waso_min,quality,morning_light,pvt_rt_ms,pvt_lapses,prev_caf_mg,prev_caf_time,prev_phone,prev_ex_late\n';
+        const header = 'date,bed,wake,tst_min,se_pct,sol_min,waso_min,quality,morning_light,pvt_med_ms,pvt_speed_inv_rt,pvt_slowest10_speed,pvt_tot_slope,pvt_lapses,pvt_false_starts,lapse_thresh_ms,fast_debt_min,slow_debt_min,total_debt_min,bed_caf_residual_mg,prev_caf_mg,prev_caf_time,prev_phone,prev_ex_late\n';
         const rows = c.list.map(r => [
-          r.date, r.bed, r.wake, r.tst, r.se, r.sol, r.waso, r.q, r.light ? 1 : 0, r.rt || '', r.lap || 0,
+          r.date, r.bed, r.wake, r.tst, r.se, r.sol, r.waso, r.q, r.light ? 1 : 0,
+          r.rtRep || '', r.pvtSpeed || '', r.slowest10Speed || '', r.totSlope || 0,
+          r.lap || 0, r.fs || 0, r.lapThresh || c.lapseThresh,
+          r.fastDebt || 0, r.slowDebt || 0, r.rollingDebt || 0, r.cafRes || 0,
           r.prevEv ? r.prevEv.caf : '', r.prevEv ? r.prevEv.cafTime : '', r.prevEv ? r.prevEv.ph : '', r.prevEv ? (r.prevEv.exLate ? 1 : 0) : ''
         ].join(',')).join('\n');
-        downloadBlob(header + rows, `es01_sleep_${getTodayStr()}.csv`, 'text/csv;charset=utf-8;');
-        toast('CSVを書き出しました');
+        downloadBlob(header + rows, `es01_research_${getTodayStr()}.csv`, 'text/csv;charset=utf-8;');
+        toast('研究用CSVを書き出しました');
       });
 
       document.getElementById('btn-export-json').addEventListener('click', () => {
@@ -1331,6 +1595,11 @@
       document.getElementById('btn-clear-all').addEventListener('click', () => { state.mornings = {}; state.evenings = {}; saveStore(state); render(); goView('log'); setLogTab('am'); toast('記録を初期化しました'); });
 
       render();
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        });
+      }
     })();
   </script>
 </body>
