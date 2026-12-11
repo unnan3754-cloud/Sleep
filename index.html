@@ -2,14 +2,14 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#ECEAE3" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="ES-01" />
   <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png" />
   <title>ES-01 — 睡眠計器</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -190,9 +190,16 @@
       border-radius: 2px;
       cursor: pointer;
     }
+    .safe-bottom-nav {
+      padding-top: 10px;
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+    }
+    .safe-body-pad {
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 104px);
+    }
   </style>
 </head>
-<body class="min-h-screen flex flex-col items-center pb-20">
+<body class="min-h-screen flex flex-col items-center safe-body-pad">
 
   <div class="w-full max-w-md min-h-screen chassis flex flex-col">
 
@@ -484,7 +491,7 @@
   </div>
 
   <!-- ==================== 3-KEY HARDWARE BOTTOM NAV ==================== -->
-  <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#E0DED6] border-t border-[#A4A198] border-x border-[#C7C5BC] px-3 py-2 z-30">
+  <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-[#E0DED6] border-t border-[#A4A198] border-x border-[#C7C5BC] px-3 safe-bottom-nav z-30">
     <div class="grid grid-cols-3 gap-2">
       <button type="button" data-view="today" class="nav-btn nav-active flex items-center justify-center gap-2 py-2.5 rounded-[3px] border border-[#A4A198] text-xs font-bold">
         <span class="nav-led led led-off"></span>
