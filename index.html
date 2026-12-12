@@ -143,6 +143,10 @@
       outline: none;
       border-color: var(--orange);
     }
+    .field-auto {
+      border-color: var(--orange);
+      background-color: #FFFDF9;
+    }
     input[type="time"].field,
     input[type="date"].field {
       -webkit-appearance: none;
@@ -295,7 +299,10 @@
           <div class="bg-[#F5F4EF] border border-[#C7C5BC] rounded-[4px] p-4 space-y-4">
             <div class="flex items-center justify-between text-[11px] text-[#6E6D66]">
               <span>記録日（今朝）</span>
-              <span id="am-date-label" class="mono font-bold text-[#171817]">2026-12-11</span>
+              <div class="flex items-center gap-2">
+                <span id="am-auto-tag" class="hidden mono text-[10px] font-bold px-1.5 py-0.5 rounded-[2px] bg-[#EA4C1D]/12 text-[#EA4C1D] border border-[#EA4C1D]/30">自動入力済・修正可</span>
+                <span id="am-date-label" class="mono font-bold text-[#171817]">2026-12-11</span>
+              </div>
             </div>
 
             <div class="grid grid-cols-2 gap-3">
@@ -307,6 +314,11 @@
                 <label for="in-wake" class="block text-[11px] text-[#6E6D66] mb-1">今朝の起床</label>
                 <input id="in-wake" type="time" value="06:40" class="field mono text-base font-bold" />
               </div>
+            </div>
+
+            <div class="flex items-center justify-between px-3 py-1.5 bg-[#ECEAE3] border border-[#D4D2CA] rounded-[3px] text-[11px]">
+              <span class="text-[#6E6D66]">就床時間（TIB）</span>
+              <span id="am-tib-display" class="mono font-bold text-[#171817]">6h 25m</span>
             </div>
 
             <div>
@@ -548,7 +560,8 @@
     <div class="mt-14 space-y-3">
       <span class="mono text-[10px] tracking-widest text-[#EA4C1D] font-bold">SLEEP LOCK</span>
       <p id="lock-time" class="mono text-6xl font-bold tracking-wider">--:--</p>
-      <p class="text-xs text-[#8E9490] pt-2">スマホを机に置いて画面を伏せてください。</p>
+      <p class="mono text-xs text-[#9EA39F]">消灯記録 <span id="lock-bed-stamp" class="text-[#F2F1EC] font-semibold">--:--</span> <span class="text-[#5C615E]">/</span> <span id="lock-elapsed" class="text-[#EA4C1D]">自動計測中</span></p>
+      <p class="text-xs text-[#8E9490] pt-2">スマホを机に置いて画面を伏せてください。<br />アプリを閉じても消灯時刻は保持されます。</p>
     </div>
     <div class="w-full max-w-xs space-y-3 mb-8">
       <button id="btn-lock-cbti" type="button" class="w-full py-3 rounded-[3px] bg-[#1E211F] border border-[#383D3A] text-xs font-bold text-[#D5D8D3]">
@@ -1247,6 +1260,9 @@
         };
         saveStore(state);
         render();
+        document.getElementById('am-auto-tag').classList.add('hidden');
+        document.getElementById('in-bed').classList.remove('field-auto');
+        document.getElementById('in-wake').classList.remove('field-auto');
         toast(`${todayStr} の朝ログを保存しました`);
       });
 
@@ -1424,7 +1440,49 @@
         });
       });
 
+      function fmtNowHHMM() {
+        const d = new Date();
+        return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      }
+      function updateAmTibDisplay() {
+        const b = document.getElementById('in-bed').value || '00:15';
+        const w = document.getElementById('in-wake').value || '06:40';
+        const tib = calcTib(b, w);
+        const h = Math.floor(tib / 60), m = tib % 60;
+        document.getElementById('am-tib-display').textContent = `${h}h ${String(m).padStart(2, '0')}m`;
+      }
+      document.getElementById('in-bed').addEventListener('change', () => {
+        document.getElementById('in-bed').classList.remove('field-auto');
+        updateAmTibDisplay();
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').catch(() => {});
+        });
+      }
+      });
+      document.getElementById('in-wake').addEventListener('change', () => {
+        document.getElementById('in-wake').classList.remove('field-auto');
+        updateAmTibDisplay();
+      });
+
       let lockTid = null;
+      function openSleepLockModal() {
+        document.getElementById('modal-lock').classList.remove('hidden');
+        const tick = () => {
+          const now = new Date();
+          document.getElementById('lock-time').textContent = fmtNowHHMM();
+          if (state.activeSleep && state.activeSleep.bedHHMM) {
+            document.getElementById('lock-bed-stamp').textContent = state.activeSleep.bedHHMM;
+            const elapsedMin = Math.max(0, Math.floor((now.getTime() - new Date(state.activeSleep.bedIso).getTime()) / 60000));
+            const eh = Math.floor(elapsedMin / 60), em = elapsedMin % 60;
+            document.getElementById('lock-elapsed').textContent = elapsedMin >= 1 ? `経過 ${eh}h ${String(em).padStart(2, '0')}m` : '自動計測中';
+          }
+        };
+        tick();
+        clearInterval(lockTid);
+        lockTid = setInterval(tick, 10000);
+      }
+
       document.getElementById('btn-goodnight').addEventListener('click', () => {
         const todayStr = getTodayStr();
         state.evenings[todayStr] = {
@@ -1433,22 +1491,33 @@
           ph: pmDraft.ph,
           exLate: pmDraft.exLate
         };
+        state.activeSleep = {
+          bedIso: new Date().toISOString(),
+          bedHHMM: fmtNowHHMM(),
+          eveningDate: todayStr
+        };
         saveStore(state);
         render();
-        document.getElementById('modal-lock').classList.remove('hidden');
-        const tick = () => {
-          const d = new Date();
-          document.getElementById('lock-time').textContent = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-        };
-        tick();
-        clearInterval(lockTid);
-        lockTid = setInterval(tick, 10000);
+        openSleepLockModal();
       });
 
       document.getElementById('btn-lock-end').addEventListener('click', () => {
         clearInterval(lockTid);
+        const wakeHHMM = fmtNowHHMM();
+        const bedHHMM = (state.activeSleep && state.activeSleep.bedHHMM) ? state.activeSleep.bedHHMM : document.getElementById('in-bed').value;
+        state.activeSleep = null;
+        saveStore(state);
         document.getElementById('modal-lock').classList.add('hidden');
+        const inBed = document.getElementById('in-bed');
+        const inWake = document.getElementById('in-wake');
+        inBed.value = bedHHMM;
+        inWake.value = wakeHHMM;
+        inBed.classList.add('field-auto');
+        inWake.classList.add('field-auto');
+        document.getElementById('am-auto-tag').classList.remove('hidden');
+        updateAmTibDisplay();
         goView('log'); setLogTab('am');
+        toast(`消灯 ${bedHHMM}・起床 ${wakeHHMM} を自動入力しました`);
       });
       document.getElementById('btn-lock-cbti').addEventListener('click', openCbti);
 
@@ -1595,10 +1664,15 @@
       document.getElementById('btn-clear-all').addEventListener('click', () => { state.mornings = {}; state.evenings = {}; saveStore(state); render(); goView('log'); setLogTab('am'); toast('記録を初期化しました'); });
 
       render();
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js').catch(() => {});
-        });
+      updateAmTibDisplay();
+      if (state.activeSleep && state.activeSleep.bedIso) {
+        const ageHours = (Date.now() - new Date(state.activeSleep.bedIso).getTime()) / 3600000;
+        if (ageHours >= 0 && ageHours < 20) {
+          openSleepLockModal();
+        } else {
+          state.activeSleep = null;
+          saveStore(state);
+        }
       }
     })();
   </script>
